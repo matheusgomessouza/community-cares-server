@@ -1297,32 +1297,41 @@ describe("app error handler", () => {
 });
 
 describe("route registration", () => {
+	type Handle = {
+		stack?: Layer[];
+		resetKey?: unknown;
+		getKey?: unknown;
+		constructor: { name: string };
+	};
 	type Layer = {
 		name?: string;
-		handle: {
-			stack?: Layer[];
-			resetKey?: unknown;
-			constructor: { name: string };
-		};
+		handle: Handle;
 		route?: { path: string; stack: Layer[] };
 	};
+
+	// express-rate-limit wraps its own async middleware in a catch that calls
+	// next(error). The limiter is the only function with resetKey and getKey.
+	function isUnwrappedAsync(handle: Handle) {
+		return (
+			handle.constructor.name === "AsyncFunction" &&
+			!(
+				typeof handle.resetKey === "function" &&
+				typeof handle.getKey === "function"
+			)
+		);
+	}
 
 	function asyncHandles(stack: Layer[], found: string[] = []): string[] {
 		for (const layer of stack) {
 			if (layer.route) {
 				for (const inner of layer.route.stack) {
-					// express-rate-limit wraps its own async middleware in a catch
-					// that calls next(error). The limiter is the only function that
-					// has resetKey.
-					if (
-						inner.handle.constructor.name === "AsyncFunction" &&
-						typeof inner.handle.resetKey !== "function"
-					) {
+					if (isUnwrappedAsync(inner.handle))
 						found.push(layer.route.path);
-					}
 				}
 			} else if (layer.handle.stack) {
 				asyncHandles(layer.handle.stack, found);
+			} else if (isUnwrappedAsync(layer.handle)) {
+				found.push(`use: ${layer.name ?? "anonymous"}`);
 			}
 		}
 		return found;

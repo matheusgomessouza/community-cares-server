@@ -15,15 +15,20 @@ export function asyncHandler(
 	) => Promise<unknown>,
 ): RequestHandler {
 	return (req, res, next) => {
-		handler(req, res, next).catch(next);
+		handler(req, res, next).catch((error: unknown) =>
+			// Express reads a falsy next() argument as success and goes on to
+			// the 404 page, so a rejection with null or "" needs a real error.
+			next(error || new Error("Route rejected without an error")),
+		);
 	};
 }
 
 /**
  * The last middleware of the app. A 4xx error that a parser marks with
- * expose (malformed JSON, body too large) keeps its status. Any other error
- * answers 500. The log and the body never carry the error text, because a
- * Prisma or a parser message can quote the request values.
+ * expose (malformed JSON, body too large) keeps its status, and so does the
+ * 400 of a malformed route parameter. Any other error answers 500. The log
+ * and the body never carry the error text, because a Prisma or a parser
+ * message can quote the request values.
  */
 export function errorHandler(
 	error: unknown,
@@ -59,7 +64,11 @@ function clientStatus(error: unknown): number | undefined {
 			status?: unknown;
 			expose?: unknown;
 		};
-		return expose === true &&
+		// Express sets status 400 without expose when a route parameter has a
+		// malformed escape, for example DELETE /pending-locations/%.
+		const fromClient =
+			expose === true || (error instanceof URIError && status === 400);
+		return fromClient &&
 			typeof status === "number" &&
 			status >= 400 &&
 			status < 500

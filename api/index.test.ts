@@ -1295,3 +1295,45 @@ describe("app error handler", () => {
 		expect(res.text).not.toContain("secret-value");
 	});
 });
+
+describe("route registration", () => {
+	type Layer = {
+		name?: string;
+		handle: {
+			stack?: Layer[];
+			resetKey?: unknown;
+			constructor: { name: string };
+		};
+		route?: { path: string; stack: Layer[] };
+	};
+
+	function asyncHandles(stack: Layer[], found: string[] = []): string[] {
+		for (const layer of stack) {
+			if (layer.route) {
+				for (const inner of layer.route.stack) {
+					// express-rate-limit wraps its own async middleware in a catch
+					// that calls next(error). The limiter is the only function that
+					// has resetKey.
+					if (
+						inner.handle.constructor.name === "AsyncFunction" &&
+						typeof inner.handle.resetKey !== "function"
+					) {
+						found.push(layer.route.path);
+					}
+				}
+			} else if (layer.handle.stack) {
+				asyncHandles(layer.handle.stack, found);
+			}
+		}
+		return found;
+	}
+
+	it("registers no async handler without asyncHandler", () => {
+		// An async handler outside asyncHandler stops the process when it
+		// rejects, because Express 4 does not catch a rejected promise.
+		const router = (app as unknown as { _router: { stack: Layer[] } })
+			._router;
+		expect(router.stack.length).toBeGreaterThan(10);
+		expect(asyncHandles(router.stack)).toEqual([]);
+	});
+});

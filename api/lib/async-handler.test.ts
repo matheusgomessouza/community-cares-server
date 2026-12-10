@@ -67,6 +67,44 @@ describe("asyncHandler and errorHandler", () => {
 		logError.mockRestore();
 	});
 
+	it.each([null, undefined, "", 0])(
+		"answers JSON 500 for a route that rejects with %j",
+		async (value) => {
+			const logError = vi
+				.spyOn(logger, "error")
+				.mockImplementation(() => {});
+			const res = await request(
+				app(
+					asyncHandler(async () => {
+						throw value;
+					}),
+				),
+			).post("/");
+
+			expect(res.status).toBe(500);
+			expect(res.type).toBe("application/json");
+			logError.mockRestore();
+		},
+	);
+
+	it("keeps the 400 of a malformed route parameter, without a log", async () => {
+		const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
+		const server = express();
+		server.delete(
+			"/:id",
+			asyncHandler(async (_req, res) => res.sendStatus(204)),
+		);
+		server.use(errorHandler);
+
+		const res = await request(server).delete("/%");
+
+		expect(res.status).toBe(400);
+		expect(res.type).toBe("application/json");
+		expect(res.text).not.toContain("Failed to decode");
+		expect(logError).not.toHaveBeenCalled();
+		logError.mockRestore();
+	});
+
 	it("survives an error object with a getter that throws", async () => {
 		const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
 		const hostile = Object.defineProperty(new Error("x"), "code", {

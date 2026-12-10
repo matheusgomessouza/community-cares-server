@@ -15,7 +15,8 @@ function getCookie(req: Request, name: string): string | undefined {
 
 		const value = part.slice(separator + 1).trim();
 		// A malformed escape made decodeURIComponent throw and stopped the
-		// process. The raw value then fails the token check.
+		// process. jose can accept the raw value as a valid JWT, so the exact
+		// match in the refresh store is the check that rejects it.
 		try {
 			return decodeURIComponent(value);
 		} catch {

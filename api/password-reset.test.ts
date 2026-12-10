@@ -141,6 +141,25 @@ describe("mailer", () => {
 		);
 	});
 
+	it("redacts a token after # in the development log", async () => {
+		vi.stubEnv("NODE_ENV", "development");
+		const info = vi.spyOn(logger, "info").mockImplementation(() => {});
+
+		await sendPasswordResetEmail(
+			"admin@example.com",
+			"http://localhost:3000/reset-password#token=abc",
+		);
+
+		expect(info).toHaveBeenCalledWith(
+			expect.objectContaining({
+				resetUrl:
+					"http://localhost:3000/reset-password#token=[REDACTED]",
+			}),
+			"[password-reset] dev link generated",
+		);
+		expect(JSON.stringify(info.mock.calls)).not.toContain("abc");
+	});
+
 	it("throws when no transport is configured in production", async () => {
 		vi.stubEnv("NODE_ENV", "production");
 
@@ -344,7 +363,7 @@ describe("AdminPasswordResetTokensRepository", () => {
 	});
 });
 
-describe("GET /admin-users/password-reset/validate", () => {
+describe("/admin-users/password-reset/validate", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 	});
@@ -373,6 +392,57 @@ describe("GET /admin-users/password-reset/validate", () => {
 				expiresAt: { gt: expect.any(Date) },
 			},
 		});
+	});
+
+	it("checks a token that the body of a POST carries", async () => {
+		const expiresAt = new Date("2026-11-05T12:30:00.000Z");
+		hoisted.client.adminPasswordResetToken.findFirst.mockResolvedValue({
+			expiresAt,
+		});
+
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate")
+			.send({ token: "raw-token" });
+
+		expect(response.status).toBe(200);
+		expect(response.body).toEqual({
+			valid: true,
+			expiresAt: expiresAt.toISOString(),
+		});
+		expect(
+			hoisted.client.adminPasswordResetToken.findFirst,
+		).toHaveBeenCalledWith({
+			where: {
+				tokenHash: hashResetToken("raw-token"),
+				usedAt: null,
+				expiresAt: { gt: expect.any(Date) },
+			},
+		});
+	});
+
+	it.each([
+		["no token", {}],
+		["a token that is not a string", { token: ["raw-token"] }],
+	])("answers 400 to a POST with %s", async (_name, body) => {
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate")
+			.send(body);
+
+		expect(response.status).toBe(400);
+		expect(
+			hoisted.client.adminPasswordResetToken.findFirst,
+		).not.toHaveBeenCalled();
+	});
+
+	it("ignores a token in the query of a POST", async () => {
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate?token=raw-token")
+			.send({});
+
+		expect(response.status).toBe(400);
+		expect(
+			hoisted.client.adminPasswordResetToken.findFirst,
+		).not.toHaveBeenCalled();
 	});
 
 	it("returns 400 for an expired, used, or unknown token", async () => {
@@ -582,8 +652,9 @@ describe("POST /admin-users/password-reset/request", () => {
 		const mail = send.mock.calls[0][0];
 		expect(mail.to).toBe("admin@example.com");
 		expect(mail.text).toContain(
-			"http://localhost:3000/reset-password?token=",
+			"http://localhost:3000/reset-password#token=",
 		);
+		expect(mail.text).not.toContain("reset-password?token=");
 
 		const rawToken = mail.text.match(/token=([^\s]+)/)?.[1];
 		expect(rawToken).toBeTruthy();

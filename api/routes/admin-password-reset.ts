@@ -29,8 +29,33 @@ const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 /**
  * @swagger
  * /admin-users/password-reset/validate:
- *   get:
+ *   post:
  *     summary: Validate a password reset token
+ *     description: The token goes in the body, so it stays out of URLs and request logs.
+ *     tags: [Auth]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [token]
+ *             properties:
+ *               token:
+ *                 type: string
+ *     responses:
+ *       200:
+ *         description: Token is valid
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/PasswordResetTokenValidation'
+ *       400:
+ *         description: Invalid or expired token
+ *       429:
+ *         description: Too many requests
+ *   get:
+ *     summary: Validate a password reset token (admin pages before the POST)
  *     tags: [Auth]
  *     parameters:
  *       - in: query
@@ -97,6 +122,15 @@ router.post(
 	}),
 );
 
+router.post(
+	"/validate",
+	validateLimiter,
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminPasswordResetController.validate(req, res);
+	}),
+);
+
+// The admin pages before admin #21 call the GET with the token in the query.
 router.get(
 	"/validate",
 	validateLimiter,

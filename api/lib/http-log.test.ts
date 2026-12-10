@@ -78,6 +78,18 @@ describe("redactUrl", () => {
 	});
 });
 
+describe("redactUrl cost", () => {
+	it("processes a 16 kB key of brackets and a line break in linear time", () => {
+		const url = `/?${"[".repeat(16000)}%0A=1&token=x`;
+		const start = performance.now();
+		const result = redactUrl(url);
+		const elapsed = performance.now() - start;
+
+		expect(result?.endsWith("token=[REDACTED]")).toBe(true);
+		expect(elapsed).toBeLessThan(50);
+	});
+});
+
 describe("redactQuery", () => {
 	it("replaces the sensitive keys and keeps the others", () => {
 		expect(

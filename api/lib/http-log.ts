@@ -38,7 +38,11 @@ export function redactUrl(url: string | undefined): string | undefined {
 				// A malformed escape keeps the raw key, which the set does not match.
 			}
 			// The query parser reads "token[]" and "token[x]" as the key "token".
-			key = key.replace(/\[.*$/, "").trim();
+			// indexOf, not a regex: /\[.*$/ backtracks on a key with many "["
+			// and a line break, and this code runs on every request.
+			const bracket = key.indexOf("[");
+			if (bracket !== -1) key = key.slice(0, bracket);
+			key = key.trim();
 			return SENSITIVE_QUERY_KEYS.has(key.toLowerCase())
 				? `${rawKey}=${CENSOR}`
 				: pair;

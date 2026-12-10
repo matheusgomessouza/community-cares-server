@@ -607,6 +607,22 @@ describe("PATCH /locations", () => {
 		expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
 	});
 
+	it("returns 400 for an image_url that leaves locations/", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		const res = await request(app)
+			.patch("/locations")
+			.set("Authorization", "Bearer admin-token")
+			.send({
+				field: {
+					id: 1,
+					type: "image_url",
+					info: "https://test-bucket.s3.sa-east-1.amazonaws.com/locations/../private/x.png",
+				},
+			});
+		expect(res.status).toBe(400);
+		expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+	});
+
 	it("updates an editable field for an admin token", async () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
 		hoisted.locationsUpdate.mockResolvedValue({});

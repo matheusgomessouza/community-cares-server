@@ -42,6 +42,12 @@ router.get("/", async (_: Request, res: Response) => {
  *     responses:
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
+ *       400:
+ *         description: image_url does not come from POST /uploads
+ *       401:
+ *         description: Missing, expired or invalid access token
+ *       403:
+ *         description: The access token has no admin role
  *       500:
  *         description: Error creating location
  */
@@ -66,6 +72,12 @@ router.post("/", async (req: Request, res: Response) => {
  *     responses:
  *       200:
  *         $ref: '#/components/responses/MessageResponse'
+ *       400:
+ *         description: field.type is not an editable column, or image_url does not come from POST /uploads
+ *       401:
+ *         description: Missing, expired or invalid access token
+ *       403:
+ *         description: The access token has no admin role
  *       500:
  *         description: Error updating location
  */

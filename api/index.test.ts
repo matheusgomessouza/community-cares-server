@@ -50,7 +50,7 @@ const hoisted = vi.hoisted(() => ({
 			contact: "555-0003",
 			coords: { lat: 5, lng: 6 },
 			image_url:
-				"https://bucket.s3.sa-east-1.amazonaws.com/locations/a.webp",
+				"https://bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 		},
 		{
 			id: 11,
@@ -697,7 +697,7 @@ describe("POST /pending-locations", () => {
 				coords: { latitude: 1, longitude: 2 },
 				provider: "github",
 				image_url:
-					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/a.webp",
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			});
 
 		expect(res.status).toBe(200);
@@ -709,7 +709,7 @@ describe("POST /pending-locations", () => {
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
 				image_url:
-					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/a.webp",
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			},
 		});
 	});
@@ -778,14 +778,14 @@ describe("POST /pending-locations", () => {
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
 				image_url:
-					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/a.webp",
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			});
 
 		expect(res.status).toBe(200);
 		expect(hoisted.pendingCreate).toHaveBeenCalledWith({
 			data: expect.objectContaining({
 				image_url:
-					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/a.webp",
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			}),
 		});
 	});

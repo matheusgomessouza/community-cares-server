@@ -1,5 +1,4 @@
 import "dotenv/config";
-import crypto from "node:crypto";
 import cors from "cors";
 import express from "express";
 import bodyParser from "body-parser";
@@ -8,6 +7,7 @@ import swaggerUi from "swagger-ui-express";
 import swaggerSpec from "../swagger.js";
 import { envs } from "env.js";
 import { logger } from "api/lib/logger.js";
+import { httpLoggerOptions } from "api/lib/http-log.js";
 
 import usersRouter from "api/routes/users.js";
 import adminUsersRouter from "api/routes/admin-users.js";
@@ -189,23 +189,7 @@ if (!mailTransport && process.env.NODE_ENV === "production") {
 
 setMailTransport(mailTransport);
 
-app.use(
-	pinoHttp({
-		logger,
-		genReqId: (req) =>
-			(req.headers["x-request-id"] as string) || crypto.randomUUID(),
-		customLogLevel: (_req, res, err) => {
-			if (res.statusCode >= 500 || err) return "error";
-			if (res.statusCode >= 400) return "warn";
-			return "info";
-		},
-		autoLogging: {
-			ignore: (req) =>
-				req.url === "/" ||
-				(req.url ? req.url.startsWith("/api-docs") : false),
-		},
-	}),
-);
+app.use(pinoHttp(httpLoggerOptions(logger)));
 
 app.use(bodyParser.json());
 app.use(

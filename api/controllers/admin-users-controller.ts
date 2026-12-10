@@ -7,6 +7,7 @@ import {
 	setRefreshCookie,
 } from "api/services/auth-tokens.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { verifyAdminRequest } from "api/lib/admin-auth.js";
 
 export class AdminUsersController {
 	async authenticate(req: Request, res: Response) {
@@ -63,6 +64,13 @@ export class AdminUsersController {
 	}
 
 	async createAdminUser(req: Request, res: Response) {
+		// The owner decided on 2026-12-09 that only an admin creates another
+		// admin. An open sign-up gave any person the admin role.
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
+		}
+
 		const { name, username, email, password } = req.body;
 
 		try {
@@ -74,10 +82,11 @@ export class AdminUsersController {
 				password,
 			);
 
-			res.status(201).json({
-				message: response.message,
-				payload: response.payload,
-			});
+			if (!response.created) {
+				return res.status(400).json({ message: response.message });
+			}
+
+			res.status(201).json({ message: response.message });
 		} catch (error) {
 			res.status(500).json({
 				error: error instanceof Error ? error.message : String(error),

@@ -67,6 +67,7 @@ const hoisted = vi.hoisted(() => ({
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
 	locationsCreate: vi.fn(),
+	adminUserCreate: vi.fn(),
 	locationsUpdate: vi.fn(),
 	jwtVerify: vi.fn(),
 	fetch: vi.fn(),
@@ -139,6 +140,7 @@ vi.mock("@prisma/client", () => {
 			};
 			adminUser = {
 				findUnique,
+				create: hoisted.adminUserCreate,
 			};
 			pendingLocations = {
 				findMany: pendingFindMany,
@@ -153,6 +155,7 @@ vi.mock("@prisma/client", () => {
 vi.mock("argon2", () => ({
 	default: {
 		verify: vi.fn(),
+		hash: vi.fn().mockResolvedValue("hashed-password"),
 	},
 }));
 
@@ -505,6 +508,62 @@ describe("POST /locations", () => {
 					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			}),
 		});
+	});
+});
+
+describe("POST /admin-users", () => {
+	const newAdmin = {
+		name: "Ana",
+		username: "ana",
+		email: "Ana@Example.com",
+		password: "a-long-password",
+	};
+
+	it("returns 401 without a token and creates no admin", async () => {
+		const res = await request(app).post("/admin-users").send(newAdmin);
+		expect(res.status).toBe(401);
+		expect(hoisted.adminUserCreate).not.toHaveBeenCalled();
+	});
+
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue(userToken);
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer user-token")
+			.send(newAdmin);
+		expect(res.status).toBe(403);
+		expect(hoisted.adminUserCreate).not.toHaveBeenCalled();
+	});
+
+	it("creates the admin for an admin token", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserCreate.mockResolvedValue({});
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token")
+			.send(newAdmin);
+		expect(res.status).toBe(201);
+		expect(res.body.payload).toBeUndefined();
+		expect(hoisted.adminUserCreate).toHaveBeenCalledWith({
+			data: {
+				name: "Ana",
+				username: "ana",
+				email: "ana@example.com",
+				password: "hashed-password",
+			},
+		});
+	});
+
+	it("returns 400 when the database refuses the admin", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserCreate.mockRejectedValue(
+			new Error("unique constraint"),
+		);
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token")
+			.send(newAdmin);
+		expect(res.status).toBe(400);
 	});
 });
 

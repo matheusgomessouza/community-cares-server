@@ -41,6 +41,30 @@ function buildAuth(): GoogleAuth {
 	return new GoogleAuth({ scopes: SCOPES });
 }
 
+/**
+ * A 403 can mean a missing IAM grant or a closed billing account, and only
+ * the body tells which. The log gets the status and the reason codes only,
+ * because they are fixed upper-case words and cannot carry other text.
+ */
+async function errorReason(response: Response): Promise<string> {
+	try {
+		const body = (await response.json()) as {
+			error?: { status?: unknown; details?: { reason?: unknown }[] };
+		};
+		const codes = [
+			body.error?.status,
+			...(body.error?.details ?? []).map((detail) => detail?.reason),
+		].filter(
+			(code): code is string =>
+				typeof code === "string" && /^[A-Z][A-Z_]{0,63}$/.test(code),
+		);
+
+		return codes.length > 0 ? ` (${codes.join(", ")})` : "";
+	} catch {
+		return "";
+	}
+}
+
 async function readSecret(name: string, token: string): Promise<string> {
 	const url =
 		`https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}` +
@@ -62,8 +86,9 @@ async function readSecret(name: string, token: string): Promise<string> {
 	}
 
 	if (!response.ok) {
+		const reason = await errorReason(response);
 		throw new Error(
-			`Secret Manager returned HTTP ${response.status} for ${PREFIX}${name}`,
+			`Secret Manager returned HTTP ${response.status}${reason} for ${PREFIX}${name}`,
 		);
 	}
 

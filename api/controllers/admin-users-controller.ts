@@ -8,6 +8,8 @@ import {
 } from "api/services/auth-tokens.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
+import { logger } from "api/lib/logger.js";
+import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
 export class AdminUsersController {
 	async authenticate(req: Request, res: Response) {
@@ -82,14 +84,22 @@ export class AdminUsersController {
 				password,
 			);
 
-			if (!response.created) {
-				return res.status(400).json({ message: response.message });
-			}
-
 			res.status(201).json({ message: response.message });
 		} catch (error) {
+			if (prismaErrorCode(error) === "P2002") {
+				return res
+					.status(400)
+					.json({
+						message: "Error: This username is already in use.",
+					});
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"POST /admin-users failed",
+			);
 			res.status(500).json({
-				error: error instanceof Error ? error.message : String(error),
+				message:
+					"Error: Unable to create the admin user, please try again.",
 			});
 		}
 	}

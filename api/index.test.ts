@@ -63,6 +63,9 @@ const hoisted = vi.hoisted(() => ({
 		},
 	],
 	pendingFindMany: vi.fn(),
+	locationsFindMany: vi.fn(),
+	txLocationsCreate: vi.fn(),
+	txPendingDelete: vi.fn(),
 	pendingCreate: vi.fn(),
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
@@ -129,12 +132,14 @@ vi.mock("@prisma/client", () => {
 		pendingCreate,
 		findUnique,
 		pendingDelete,
+		locationsFindMany,
 	} = hoisted;
 	pendingFindMany.mockResolvedValue(mockPendingLocations);
+	locationsFindMany.mockResolvedValue(mockLocations);
 	return {
 		PrismaClient: class {
 			locations = {
-				findMany: vi.fn().mockResolvedValue(mockLocations),
+				findMany: locationsFindMany,
 				create: hoisted.locationsCreate,
 				update: hoisted.locationsUpdate,
 			};
@@ -147,6 +152,13 @@ vi.mock("@prisma/client", () => {
 				create: pendingCreate,
 				delete: pendingDelete,
 			};
+			// A separate tx client proves that the approval writes through the
+			// transaction and not through the plain client.
+			$transaction = (fn: (tx: unknown) => unknown) =>
+				fn({
+					locations: { create: hoisted.txLocationsCreate },
+					pendingLocations: { delete: hoisted.txPendingDelete },
+				});
 		},
 	};
 });
@@ -180,6 +192,20 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 		isRevoked = vi.fn().mockResolvedValue(false);
 	},
 }));
+
+function prismaError(code: string) {
+	return Object.assign(new Error(`Prisma error ${code}`), {
+		name: "PrismaClientKnownRequestError",
+		code,
+	});
+}
+
+function databaseDown() {
+	return Object.assign(
+		new Error("Can't reach database server at `db.internal:5432`"),
+		{ name: "PrismaClientInitializationError", errorCode: "P1001" },
+	);
+}
 
 let app: Express;
 let exchangeCodeGithub: (
@@ -554,16 +580,32 @@ describe("POST /admin-users", () => {
 		});
 	});
 
-	it("returns 400 when the database refuses the admin", async () => {
+	it("returns 400 when the username is already in use", async () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
-		hoisted.adminUserCreate.mockRejectedValue(
-			new Error("unique constraint"),
-		);
+		hoisted.adminUserCreate.mockRejectedValue(prismaError("P2002"));
 		const res = await request(app)
 			.post("/admin-users")
 			.set("Authorization", "Bearer admin-token")
 			.send(newAdmin);
 		expect(res.status).toBe(400);
+		expect(res.body.message).toBe(
+			"Error: This username is already in use.",
+		);
+	});
+
+	it("returns 500 when the database is down, and logs only the error class and code", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserCreate.mockRejectedValue(databaseDown());
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token")
+			.send(newAdmin);
+		expect(res.status).toBe(500);
+		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+		expect(loggerErrorSpy).toHaveBeenCalledWith(
+			{ db: { name: "PrismaClientInitializationError", code: "P1001" } },
+			"POST /admin-users failed",
+		);
 	});
 });
 
@@ -639,8 +681,26 @@ describe("PATCH /locations", () => {
 });
 
 describe("GET /pending-locations", () => {
-	it("returns 200 and a list of pending locations", async () => {
+	it("returns 401 without a token", async () => {
 		const res = await request(app).get("/pending-locations");
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingFindMany).not.toHaveBeenCalled();
+	});
+
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue(userToken);
+		const res = await request(app)
+			.get("/pending-locations")
+			.set("Authorization", "Bearer user-token");
+		expect(res.status).toBe(403);
+		expect(hoisted.pendingFindMany).not.toHaveBeenCalled();
+	});
+
+	it("returns 200 and a list of pending locations for an admin token", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		const res = await request(app)
+			.get("/pending-locations")
+			.set("Authorization", "Bearer admin-token");
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({
 			message: "Pending locations retrieved successfully",
@@ -654,27 +714,6 @@ describe("DELETE /pending-location/:id", () => {
 		const res = await request(app).delete("/pending-locations/10");
 		expect(res.status).toBe(401);
 		expect(res.body).toEqual({ message: "Unauthorized" });
-	});
-
-	// Following DELETE tests skipped - require complex service/repository layer mocking
-	it.skip("returns 200 and deletes the pending location when JWT is valid", async () => {
-		hoisted.jwtVerify.mockResolvedValue({
-			payload: {},
-			protectedHeader: { alg: "HS256" },
-		});
-		hoisted.pendingDelete.mockResolvedValue({});
-
-		const res = await request(app)
-			.delete("/pending-location/10")
-			.set("Authorization", "Bearer valid-token");
-
-		expect(res.status).toBe(200);
-		expect(res.body).toEqual({
-			message: "Pending Location successfully deleted!",
-		});
-		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
-			where: { id: 10 },
-		});
 	});
 
 	it("returns 401 when JWT is expired", async () => {
@@ -730,24 +769,6 @@ describe("DELETE /pending-location/:id", () => {
 		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
 			where: { id: 10 },
 		});
-	});
-
-	it.skip("returns 500 when delete throws", async () => {
-		hoisted.jwtVerify.mockResolvedValue({
-			payload: {},
-			protectedHeader: { alg: "HS256" },
-		});
-		hoisted.pendingDelete.mockRejectedValue(new Error("db error"));
-
-		const res = await request(app)
-			.delete("/pending-location/10")
-			.set("Authorization", "Bearer valid-token");
-
-		expect(res.status).toBe(500);
-		expect(loggerErrorSpy).toHaveBeenCalledWith(
-			{ err: expect.any(Error) },
-			"Error on trying deleting a pending location | JWT verification failed or delete error",
-		);
 	});
 });
 
@@ -1011,6 +1032,212 @@ describe("POST /pending-locations", () => {
 				image_url:
 					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			}),
+		});
+	});
+});
+
+describe("database failures", () => {
+	const pendingBody = {
+		name: "Place",
+		type: "park",
+		address: "1 St",
+		contact: "555",
+		coords: { latitude: 1, longitude: 2 },
+		provider: "github",
+	};
+
+	it("GET /locations answers 500 without the database address", async () => {
+		hoisted.locationsFindMany.mockRejectedValueOnce(databaseDown());
+		const res = await request(app).get("/locations");
+		expect(res.status).toBe(500);
+		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+		expect(loggerErrorSpy).toHaveBeenCalledWith(
+			{ db: { name: "PrismaClientInitializationError", code: "P1001" } },
+			"GET /locations failed",
+		);
+	});
+
+	it("GET /pending-locations answers 500 when the database is down", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.pendingFindMany.mockRejectedValueOnce(databaseDown());
+		const res = await request(app)
+			.get("/pending-locations")
+			.set("Authorization", "Bearer admin-token");
+		expect(res.status).toBe(500);
+		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+	});
+
+	it("POST /pending-locations answers 500, so the site does not show a success", async () => {
+		hoisted.validateGithubToken.mockResolvedValue(200);
+		hoisted.pendingCreate.mockRejectedValueOnce(databaseDown());
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Authorization", "Bearer token")
+			.send(pendingBody);
+		expect(res.status).toBe(500);
+		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+	});
+
+	it("POST /pending-locations returns the new row", async () => {
+		hoisted.validateGithubToken.mockResolvedValue(200);
+		hoisted.pendingCreate.mockResolvedValueOnce({ id: 12, name: "Place" });
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Authorization", "Bearer token")
+			.send(pendingBody);
+		expect(res.status).toBe(200);
+		expect(res.body.payload).toEqual({ id: 12, name: "Place" });
+	});
+
+	it("POST /pending-locations answers 409 for a location already in the queue", async () => {
+		hoisted.validateGithubToken.mockResolvedValue(200);
+		hoisted.pendingCreate.mockRejectedValueOnce(prismaError("P2002"));
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Authorization", "Bearer token")
+			.send(pendingBody);
+		expect(res.status).toBe(409);
+	});
+
+	describe("POST /locations with the id of a pending location", () => {
+		const approval = { ...newLocation, id: 10 };
+
+		beforeEach(() => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+		});
+
+		it("publishes the location and removes the pending row", async () => {
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+			hoisted.txPendingDelete.mockResolvedValueOnce({});
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send(approval);
+			expect(res.status).toBe(201);
+			expect(hoisted.txLocationsCreate).toHaveBeenCalledWith({
+				data: expect.objectContaining({ name: "Place" }),
+			});
+			expect(hoisted.txPendingDelete).toHaveBeenCalledWith({
+				where: { id: 10 },
+			});
+			expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+		});
+
+		it("answers 400 for an id that is not a positive integer", async () => {
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send({ ...approval, id: "10; drop" });
+			expect(res.status).toBe(400);
+			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
+		});
+
+		it("answers 409 when the location is already published", async () => {
+			hoisted.txLocationsCreate.mockRejectedValueOnce(
+				prismaError("P2002"),
+			);
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send(approval);
+			expect(res.status).toBe(409);
+			expect(hoisted.txPendingDelete).not.toHaveBeenCalled();
+		});
+
+		it("answers 404 when another admin already removed the pending row", async () => {
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+			hoisted.txPendingDelete.mockRejectedValueOnce(prismaError("P2025"));
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send(approval);
+			expect(res.status).toBe(404);
+		});
+
+		it("answers 500 when the database is down", async () => {
+			hoisted.txLocationsCreate.mockRejectedValueOnce(databaseDown());
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send(approval);
+			expect(res.status).toBe(500);
+			expect(JSON.stringify(res.body)).not.toContain("db.internal");
+		});
+	});
+
+	describe("PATCH /locations", () => {
+		beforeEach(() => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+		});
+
+		it("answers 400 for a field.id that is not a positive integer", async () => {
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send({ field: { id: "x", type: "name", info: "New" } });
+			expect(res.status).toBe(400);
+			expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+		});
+
+		it("answers 404 for a location that does not exist", async () => {
+			hoisted.locationsUpdate.mockRejectedValueOnce(prismaError("P2025"));
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send({ field: { id: 99, type: "name", info: "New" } });
+			expect(res.status).toBe(404);
+		});
+
+		it("answers 500 when the database is down", async () => {
+			hoisted.locationsUpdate.mockRejectedValueOnce(databaseDown());
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send({ field: { id: 1, type: "name", info: "New" } });
+			expect(res.status).toBe(500);
+		});
+	});
+
+	describe("DELETE /pending-locations/:id", () => {
+		beforeEach(() => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+		});
+
+		it("removes the pending row for an admin token", async () => {
+			hoisted.pendingDelete.mockResolvedValueOnce({});
+			const res = await request(app)
+				.delete("/pending-locations/10")
+				.set("Authorization", "Bearer admin-token");
+			expect(res.status).toBe(200);
+			expect(hoisted.pendingDelete).toHaveBeenCalledWith({
+				where: { id: 10 },
+			});
+		});
+
+		it("answers 400 for an id that is not a positive integer", async () => {
+			const res = await request(app)
+				.delete("/pending-locations/abc")
+				.set("Authorization", "Bearer admin-token");
+			expect(res.status).toBe(400);
+			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+		});
+
+		it("answers 404 when the pending row is already gone", async () => {
+			hoisted.pendingDelete.mockRejectedValueOnce(prismaError("P2025"));
+			const res = await request(app)
+				.delete("/pending-locations/10")
+				.set("Authorization", "Bearer admin-token");
+			expect(res.status).toBe(404);
+		});
+
+		it("answers 500 when the database is down", async () => {
+			hoisted.pendingDelete.mockRejectedValueOnce(databaseDown());
+			const res = await request(app)
+				.delete("/pending-locations/10")
+				.set("Authorization", "Bearer admin-token");
+			expect(res.status).toBe(500);
+			expect(JSON.stringify(res.body)).not.toContain("db.internal");
 		});
 	});
 });

@@ -1,9 +1,8 @@
 import { LocationsRepository } from "api/repositories/locations-repository.js";
-import { PendingLocationsRepository } from "api/repositories/pending-locations-repository.js";
 
 export class LocationsCreateService {
 	async createLocation(
-		id: string,
+		pendingId: number | undefined,
 		name: string,
 		type: string,
 		address: string,
@@ -11,31 +10,20 @@ export class LocationsCreateService {
 		coords: { latitude: number; longitude: number },
 		image_url?: string,
 	) {
-		try {
-			const locationsRepository = new LocationsRepository();
-			const pendingLocationsRepository = new PendingLocationsRepository();
-			const location = await locationsRepository.createLocation(
-				name,
-				type,
-				address,
-				contact,
-				coords,
-				image_url,
-			);
+		const locationsRepository = new LocationsRepository();
+		const data = { name, type, address, contact, coords, image_url };
 
-			await pendingLocationsRepository.deletePendingLocationById(
-				Number(id),
-			);
+		const location =
+			pendingId === undefined
+				? await locationsRepository.createLocation(data)
+				: await locationsRepository.approvePendingLocation(
+						pendingId,
+						data,
+					);
 
-			return {
-				message: "Location created successfully",
-				payload: location,
-			};
-		} catch (error) {
-			return {
-				message: error instanceof Error ? error.message : String(error),
-				payload: null,
-			};
-		}
+		return {
+			message: "Location created successfully",
+			payload: location,
+		};
 	}
 }

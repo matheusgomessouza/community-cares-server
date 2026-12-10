@@ -5,9 +5,14 @@ import { verifyAdminRequest } from "./admin-auth.js";
 
 const secret = new TextEncoder().encode("admin-auth-test-secret");
 
-async function sign(payload: jose.JWTPayload, expiresIn = "15m", key = secret) {
+async function sign(
+	payload: jose.JWTPayload,
+	expiresIn = "15m",
+	key = secret,
+	typ: string | null = "at+jwt",
+) {
 	return new jose.SignJWT(payload)
-		.setProtectedHeader({ alg: "HS256" })
+		.setProtectedHeader({ alg: "HS256", ...(typ ? { typ } : {}) })
 		.setIssuedAt()
 		.setExpirationTime(expiresIn)
 		.sign(key);
@@ -61,6 +66,40 @@ describe("verifyAdminRequest", () => {
 			"15m",
 			new TextEncoder().encode("another-key"),
 		);
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
+			status: 401,
+		});
+	});
+
+	it("returns 401 for an admin refresh token signed with the same key", async () => {
+		const token = await sign(
+			{ sub: "admin", role: "admin" },
+			"30d",
+			secret,
+			"refresh+jwt",
+		);
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
+			status: 401,
+		});
+	});
+
+	it("returns 401 for an admin token without the typ header", async () => {
+		const token = await sign(
+			{ sub: "admin", role: "admin" },
+			"30d",
+			secret,
+			null,
+		);
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
+			status: 401,
+		});
+	});
+
+	it("returns 401 for an admin token without exp", async () => {
+		const token = await new jose.SignJWT({ sub: "admin", role: "admin" })
+			.setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+			.setIssuedAt()
+			.sign(secret);
 		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
 			status: 401,
 		});

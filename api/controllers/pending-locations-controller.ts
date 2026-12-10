@@ -10,9 +10,17 @@ import { PendingLocationsCreateService } from "api/services/pending-locations/cr
 import { PendingLocationsRetrieveService } from "api/services/pending-locations/retrieve.js";
 import { PendingLocationsDeleteService } from "api/services/pending-locations/delete.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
+import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
 export class PendingLocationsController {
-	async getAllPendingLocations(_: Request, res: Response) {
+	async getAllPendingLocations(req: Request, res: Response) {
+		// The queue holds the contact and the address that a person sent and
+		// that no admin checked yet. Only the admin reads it.
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
+		}
+
 		try {
 			const pendingLocationsRetrieveService =
 				new PendingLocationsRetrieveService();
@@ -23,8 +31,13 @@ export class PendingLocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"GET /pending-locations failed",
+			);
 			res.status(500).json({
-				message: error instanceof Error ? error.message : error,
+				message:
+					"Error: Unable to load the pending locations, please try again.",
 			});
 		}
 	}
@@ -81,18 +94,33 @@ export class PendingLocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
+			if (prismaErrorCode(error) === "P2002") {
+				return res.status(409).json({
+					message:
+						"Error: This location is already waiting for review.",
+				});
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"POST /pending-locations failed",
+			);
 			res.status(500).json({
-				message: error instanceof Error ? error.message : String(error),
+				message: "Error: Could not create pending location.",
 			});
 		}
 	}
 
 	async deletePendingLocation(req: Request, res: Response) {
-		const id = req.params.id;
-
 		const admin = await verifyAdminRequest(req.headers.authorization);
 		if (!admin.ok) {
 			return res.status(admin.status).json({ message: admin.message });
+		}
+
+		const id = Number(req.params.id);
+		if (!Number.isSafeInteger(id) || id <= 0) {
+			return res
+				.status(400)
+				.json({ message: "Error: id must be a positive integer." });
 		}
 
 		try {
@@ -100,19 +128,25 @@ export class PendingLocationsController {
 				new PendingLocationsDeleteService();
 			const response =
 				await pendingLocationsDeleteService.deletePendingLocationById(
-					Number(id),
+					id,
 				);
 			res.status(200).json({
 				message: response.message,
 				payload: response.payload,
 			});
 		} catch (error) {
+			if (prismaErrorCode(error) === "P2025") {
+				return res.status(404).json({
+					message: "Error: The pending location does not exist.",
+				});
+			}
 			logger.error(
-				{ err: error },
-				"Error on trying deleting a pending location",
+				{ db: dbErrorSummary(error) },
+				"DELETE /pending-locations failed",
 			);
 			return res.status(500).json({
-				message: error instanceof Error ? error.message : String(error),
+				message:
+					"Error: Unable to delete the pending location, please try again.",
 			});
 		}
 	}

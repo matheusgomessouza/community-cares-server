@@ -9,28 +9,21 @@ export class PendingLocationsCreateService {
 		coords: { latitude: number; longitude: number },
 		image_url?: string,
 	) {
-		try {
-			const pendingLocationsRepository = new PendingLocationsRepository();
+		const pendingLocationsRepository = new PendingLocationsRepository();
 
-			const pendingLocation =
-				await pendingLocationsRepository.createPendingLocation(
-					name,
-					type,
-					address,
-					contact,
-					coords,
-					image_url,
-				);
+		const pendingLocation =
+			await pendingLocationsRepository.createPendingLocation(
+				name,
+				type,
+				address,
+				contact,
+				coords,
+				image_url,
+			);
 
-			return {
-				message: "Pending Location successfully created!",
-				payload: pendingLocation,
-			};
-		} catch (error) {
-			return {
-				message: "Error: Could not create pending location.",
-				payload: error,
-			};
-		}
+		return {
+			message: "Pending Location successfully created!",
+			payload: pendingLocation,
+		};
 	}
 }

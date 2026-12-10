@@ -22,7 +22,14 @@ function getCookies(req: Request) {
 		if (!name) return;
 		const value = rest.join("=").trim();
 		if (!value) return;
-		list[name] = decodeURIComponent(value);
+		// A malformed escape (Cookie: a=%) made decodeURIComponent throw and
+		// stopped the process. jose can accept the raw value as a valid JWT,
+		// so the exact match in the refresh store is the check that rejects it.
+		try {
+			list[name] = decodeURIComponent(value);
+		} catch {
+			list[name] = value;
+		}
 	});
 	return list;
 }

@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import { UsersController } from "../controllers/users-controller.js";
 
 const router = express.Router();
@@ -22,9 +23,12 @@ const usersController = new UsersController();
  *       500:
  *         description: Failed to exchange code
  */
-router.post("/authenticate/github", async (req: Request, res: Response) => {
-	await usersController.authenticateWithGitHub(req, res);
-});
+router.post(
+	"/authenticate/github",
+	asyncHandler(async (req: Request, res: Response) => {
+		await usersController.authenticateWithGitHub(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -44,8 +48,11 @@ router.post("/authenticate/github", async (req: Request, res: Response) => {
  *       500:
  *         description: Failed to exchange code
  */
-router.post("/authenticate/google", async (req: Request, res: Response) => {
-	await usersController.authenticateWithGoogle(req, res);
-});
+router.post(
+	"/authenticate/google",
+	asyncHandler(async (req: Request, res: Response) => {
+		await usersController.authenticateWithGoogle(req, res);
+	}),
+);
 
 export default router;

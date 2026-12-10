@@ -182,6 +182,7 @@ vi.mock("api/services/auth-tokens.js", () => ({
 	createAccessToken: vi.fn().mockResolvedValue("mock-access-token"),
 	createRefreshToken: vi.fn().mockResolvedValue("mock-refresh-token"),
 	setRefreshCookie: vi.fn(),
+	clearRefreshCookie: vi.fn(),
 	verifyRefreshToken: hoisted.verifyRefreshToken,
 }));
 
@@ -190,6 +191,7 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 	RefreshTokensRepository: class {
 		save = vi.fn().mockResolvedValue(undefined);
 		isRevoked = vi.fn().mockResolvedValue(false);
+		revoke = vi.fn().mockResolvedValue(undefined);
 	},
 }));
 
@@ -1239,5 +1241,108 @@ describe("database failures", () => {
 			expect(res.status).toBe(500);
 			expect(JSON.stringify(res.body)).not.toContain("db.internal");
 		});
+	});
+});
+
+describe("malformed cookies", () => {
+	it.each([
+		["POST", "/auth/refresh", 401],
+		["GET", "/auth/me", 401],
+		["POST", "/auth/logout", 200],
+	])(
+		"%s %s answers %i and the process stays up with Cookie: a=%%",
+		async (method, path, status) => {
+			hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
+			const call =
+				method === "GET"
+					? request(app).get(path)
+					: request(app).post(path);
+			const res = await call.set("Cookie", "a=%; refresh=%E0%A4%A");
+			expect(res.status).toBe(status);
+			const health = await request(app).get("/");
+			expect(health.status).toBe(200);
+		},
+	);
+
+	it("POST /auth/refresh answers 401 for a malformed refresh cookie", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
+		const res = await request(app)
+			.post("/auth/refresh")
+			.set("Cookie", "refresh=%E0%A4%A");
+		expect(res.status).toBe(401);
+	});
+
+	it("POST /pending-locations answers 401 for a malformed session cookie", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=%")
+			.send({ name: "Place" });
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+});
+
+describe("app error handler", () => {
+	it("answers JSON 400 for a malformed JSON body", async () => {
+		const res = await request(app)
+			.post("/auth/refresh")
+			.set("Content-Type", "application/json")
+			.send('{"refresh_token": "secret-value"');
+		expect(res.status).toBe(400);
+		expect(res.type).toBe("application/json");
+		expect(res.body).toEqual({ message: "Error: Invalid request." });
+		expect(res.text).not.toContain("secret-value");
+	});
+});
+
+describe("route registration", () => {
+	type Handle = {
+		stack?: Layer[];
+		resetKey?: unknown;
+		getKey?: unknown;
+		constructor: { name: string };
+	};
+	type Layer = {
+		name?: string;
+		handle: Handle;
+		route?: { path: string; stack: Layer[] };
+	};
+
+	// express-rate-limit wraps its own async middleware in a catch that calls
+	// next(error). The limiter is the only function with resetKey and getKey.
+	function isUnwrappedAsync(handle: Handle) {
+		return (
+			handle.constructor.name === "AsyncFunction" &&
+			!(
+				typeof handle.resetKey === "function" &&
+				typeof handle.getKey === "function"
+			)
+		);
+	}
+
+	function asyncHandles(stack: Layer[], found: string[] = []): string[] {
+		for (const layer of stack) {
+			if (layer.route) {
+				for (const inner of layer.route.stack) {
+					if (isUnwrappedAsync(inner.handle))
+						found.push(layer.route.path);
+				}
+			} else if (layer.handle.stack) {
+				asyncHandles(layer.handle.stack, found);
+			} else if (isUnwrappedAsync(layer.handle)) {
+				found.push(`use: ${layer.name ?? "anonymous"}`);
+			}
+		}
+		return found;
+	}
+
+	it("registers no async handler without asyncHandler", () => {
+		// An async handler outside asyncHandler stops the process when it
+		// rejects, because Express 4 does not catch a rejected promise.
+		const router = (app as unknown as { _router: { stack: Layer[] } })
+			._router;
+		expect(router.stack.length).toBeGreaterThan(10);
+		expect(asyncHandles(router.stack)).toEqual([]);
 	});
 });

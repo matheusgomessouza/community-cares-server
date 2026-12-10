@@ -1,4 +1,5 @@
 import express, { NextFunction, Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import multer, { MulterError } from "multer";
 import { UploadsController } from "../controllers/uploads-controller.js";
 
@@ -94,9 +95,9 @@ router.post(
 	"/",
 	requireCredentials,
 	parseImage,
-	async (req: Request, res: Response) => {
+	asyncHandler(async (req: Request, res: Response) => {
 		await uploadsController.uploadImage(req, res);
-	},
+	}),
 );
 
 export default router;

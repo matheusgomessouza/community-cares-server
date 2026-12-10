@@ -13,7 +13,14 @@ function getCookie(req: Request, name: string): string | undefined {
 		const key = part.slice(0, separator).trim();
 		if (key !== name) continue;
 
-		return decodeURIComponent(part.slice(separator + 1).trim());
+		const value = part.slice(separator + 1).trim();
+		// A malformed escape made decodeURIComponent throw and stopped the
+		// process. The raw value then fails the token check.
+		try {
+			return decodeURIComponent(value);
+		} catch {
+			return value;
+		}
 	}
 
 	return undefined;

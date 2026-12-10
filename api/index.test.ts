@@ -1241,3 +1241,41 @@ describe("database failures", () => {
 		});
 	});
 });
+
+describe("malformed cookies", () => {
+	it.each([
+		["POST", "/auth/refresh"],
+		["GET", "/auth/me"],
+		["POST", "/auth/logout"],
+	])(
+		"%s %s answers and the process stays up with Cookie: a=%%",
+		async (method, path) => {
+			const call =
+				method === "GET"
+					? request(app).get(path)
+					: request(app).post(path);
+			const res = await call.set("Cookie", "a=%; refresh=%E0%A4%A");
+			expect(res.status).toBeLessThan(600);
+			const health = await request(app).get("/");
+			expect(health.status).toBe(200);
+		},
+	);
+
+	it("POST /auth/refresh answers 401 for a malformed refresh cookie", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
+		const res = await request(app)
+			.post("/auth/refresh")
+			.set("Cookie", "refresh=%E0%A4%A");
+		expect(res.status).toBe(401);
+	});
+
+	it("POST /pending-locations answers 401 for a malformed session cookie", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=%")
+			.send({ name: "Place" });
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+});

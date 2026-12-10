@@ -8,6 +8,7 @@ import swaggerSpec from "../swagger.js";
 import { envs } from "env.js";
 import { logger } from "api/lib/logger.js";
 import { httpLoggerOptions } from "api/lib/http-log.js";
+import { errorHandler } from "api/lib/async-handler.js";
 
 import usersRouter from "api/routes/users.js";
 import adminUsersRouter from "api/routes/admin-users.js";
@@ -227,6 +228,8 @@ app.use("/uploads", uploadsRouter);
 app.get("/", (req, res) => {
 	res.send("Server is running");
 });
+
+app.use(errorHandler);
 
 if (process.env.NODE_ENV !== "test") {
 	app.listen(port, "0.0.0.0", () => {

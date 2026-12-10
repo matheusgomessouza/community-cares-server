@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 
 import { createRateLimiter } from "api/lib/rate-limit.js";
 import { AdminPasswordResetController } from "../controllers/admin-password-reset-controller.js";
@@ -89,20 +90,28 @@ const confirmLimiter = createRateLimiter({
 	skip: skipInTests,
 });
 
-router.post("/request", requestLimiter, async (req: Request, res: Response) => {
-	await adminPasswordResetController.request(req, res);
-});
+router.post(
+	"/request",
+	requestLimiter,
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminPasswordResetController.request(req, res);
+	}),
+);
 
 router.get(
 	"/validate",
 	validateLimiter,
-	async (req: Request, res: Response) => {
+	asyncHandler(async (req: Request, res: Response) => {
 		await adminPasswordResetController.validate(req, res);
-	},
+	}),
 );
 
-router.post("/confirm", confirmLimiter, async (req: Request, res: Response) => {
-	await adminPasswordResetController.confirm(req, res);
-});
+router.post(
+	"/confirm",
+	confirmLimiter,
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminPasswordResetController.confirm(req, res);
+	}),
+);
 
 export default router;

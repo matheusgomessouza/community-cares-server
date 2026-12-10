@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import { RefreshTokenController } from "../controllers/refresh-token-controller.js";
 
 const router = express.Router();
@@ -16,9 +17,12 @@ const refreshTokenController = new RefreshTokenController();
  *       401:
  *         description: Unauthorized
  */
-router.post("/refresh", async (req: Request, res: Response) => {
-	await refreshTokenController.refresh(req, res);
-});
+router.post(
+	"/refresh",
+	asyncHandler(async (req: Request, res: Response) => {
+		await refreshTokenController.refresh(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -30,9 +34,12 @@ router.post("/refresh", async (req: Request, res: Response) => {
  *       200:
  *         description: Logged out
  */
-router.post("/logout", async (req: Request, res: Response) => {
-	await refreshTokenController.logout(req, res);
-});
+router.post(
+	"/logout",
+	asyncHandler(async (req: Request, res: Response) => {
+		await refreshTokenController.logout(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -46,8 +53,11 @@ router.post("/logout", async (req: Request, res: Response) => {
  *       401:
  *         description: Unauthorized
  */
-router.get("/me", async (req: Request, res: Response) => {
-	await refreshTokenController.me(req, res);
-});
+router.get(
+	"/me",
+	asyncHandler(async (req: Request, res: Response) => {
+		await refreshTokenController.me(req, res);
+	}),
+);
 
 export default router;

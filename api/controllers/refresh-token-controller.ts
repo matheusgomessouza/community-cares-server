@@ -22,7 +22,13 @@ function getCookies(req: Request) {
 		if (!name) return;
 		const value = rest.join("=").trim();
 		if (!value) return;
-		list[name] = decodeURIComponent(value);
+		// A malformed escape (Cookie: a=%) made decodeURIComponent throw and
+		// stopped the process. The raw value then fails the token check.
+		try {
+			list[name] = decodeURIComponent(value);
+		} catch {
+			list[name] = value;
+		}
 	});
 	return list;
 }

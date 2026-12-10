@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import { AdminUsersController } from "../controllers/admin-users-controller.js";
 
 const router = express.Router();
@@ -33,9 +34,12 @@ const adminUsersController = new AdminUsersController();
  *       500:
  *         description: Unable to authenticate
  */
-router.post("/authenticate", async (req: Request, res: Response) => {
-	await adminUsersController.authenticate(req, res);
-});
+router.post(
+	"/authenticate",
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminUsersController.authenticate(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -63,8 +67,11 @@ router.post("/authenticate", async (req: Request, res: Response) => {
  *       500:
  *         description: Error creating admin user
  */
-router.post("/", async (req: Request, res: Response) => {
-	await adminUsersController.createAdminUser(req, res);
-});
+router.post(
+	"/",
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminUsersController.createAdminUser(req, res);
+	}),
+);
 
 export default router;

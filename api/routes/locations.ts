@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import { LocationsController } from "../controllers/locations-controller.js";
 
 const router = express.Router();
@@ -23,9 +24,12 @@ const locationsController = new LocationsController();
  *       500:
  *         description: The database failed
  */
-router.get("/", async (_: Request, res: Response) => {
-	await locationsController.getLocations(res);
-});
+router.get(
+	"/",
+	asyncHandler(async (_: Request, res: Response) => {
+		await locationsController.getLocations(res);
+	}),
+);
 
 /**
  * @swagger
@@ -57,9 +61,12 @@ router.get("/", async (_: Request, res: Response) => {
  *       500:
  *         description: The database failed. The location is not published, and the pending location stays.
  */
-router.post("/", async (req: Request, res: Response) => {
-	await locationsController.createLocation(req, res);
-});
+router.post(
+	"/",
+	asyncHandler(async (req: Request, res: Response) => {
+		await locationsController.createLocation(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -89,8 +96,11 @@ router.post("/", async (req: Request, res: Response) => {
  *       500:
  *         description: The database failed
  */
-router.patch("/", async (req: Request, res: Response) => {
-	await locationsController.updateLocation(req, res);
-});
+router.patch(
+	"/",
+	asyncHandler(async (req: Request, res: Response) => {
+		await locationsController.updateLocation(req, res);
+	}),
+);
 
 export default router;

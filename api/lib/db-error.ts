@@ -6,15 +6,20 @@
 export function prismaErrorCode(error: unknown): string | undefined {
 	if (typeof error !== "object" || error === null) return undefined;
 
-	const { code, errorCode } = error as {
-		code?: unknown;
-		errorCode?: unknown;
-	};
-	const value = code ?? errorCode;
+	// A getter or a Proxy can throw here, and this code runs inside a catch.
+	try {
+		const { code, errorCode } = error as {
+			code?: unknown;
+			errorCode?: unknown;
+		};
+		const value = code ?? errorCode;
 
-	return typeof value === "string" && /^P\d{4}$/.test(value)
-		? value
-		: undefined;
+		return typeof value === "string" && /^P\d{4}$/.test(value)
+			? value
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -26,8 +31,12 @@ export function dbErrorSummary(error: unknown): {
 	name?: string;
 	code?: string;
 } {
-	return {
-		name: error instanceof Error ? error.name : typeof error,
-		code: prismaErrorCode(error),
-	};
+	try {
+		return {
+			name: error instanceof Error ? String(error.name) : typeof error,
+			code: prismaErrorCode(error),
+		};
+	} catch {
+		return { name: "unreadable error" };
+	}
 }

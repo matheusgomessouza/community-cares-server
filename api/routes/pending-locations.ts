@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { asyncHandler } from "api/lib/async-handler.js";
 import { PendingLocationsController } from "../controllers/pending-locations-controller.js";
 
 const router = express.Router();
@@ -28,9 +29,12 @@ const pendingLocationsController = new PendingLocationsController();
  *       500:
  *         description: The database failed
  */
-router.get("/", async (req: Request, res: Response) => {
-	await pendingLocationsController.getAllPendingLocations(req, res);
-});
+router.get(
+	"/",
+	asyncHandler(async (req: Request, res: Response) => {
+		await pendingLocationsController.getAllPendingLocations(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -61,9 +65,12 @@ router.get("/", async (req: Request, res: Response) => {
  *       500:
  *         description: The database failed. The location is not stored.
  */
-router.post("/", async (req: Request, res: Response) => {
-	await pendingLocationsController.createPendingLocation(req, res);
-});
+router.post(
+	"/",
+	asyncHandler(async (req: Request, res: Response) => {
+		await pendingLocationsController.createPendingLocation(req, res);
+	}),
+);
 
 /**
  * @swagger
@@ -93,8 +100,11 @@ router.post("/", async (req: Request, res: Response) => {
  *       500:
  *         description: Error deleting the pending location
  */
-router.delete("/:id", async (req: Request, res: Response) => {
-	await pendingLocationsController.deletePendingLocation(req, res);
-});
+router.delete(
+	"/:id",
+	asyncHandler(async (req: Request, res: Response) => {
+		await pendingLocationsController.deletePendingLocation(req, res);
+	}),
+);
 
 export default router;

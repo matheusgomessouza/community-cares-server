@@ -66,6 +66,8 @@ const hoisted = vi.hoisted(() => ({
 	pendingCreate: vi.fn(),
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
+	locationsCreate: vi.fn(),
+	locationsUpdate: vi.fn(),
 	jwtVerify: vi.fn(),
 	fetch: vi.fn(),
 	uploadImage: vi.fn(),
@@ -132,6 +134,8 @@ vi.mock("@prisma/client", () => {
 		PrismaClient: class {
 			locations = {
 				findMany: vi.fn().mockResolvedValue(mockLocations),
+				create: hoisted.locationsCreate,
+				update: hoisted.locationsUpdate,
 			};
 			adminUser = {
 				findUnique,
@@ -439,6 +443,126 @@ describe("GET /locations", () => {
 	});
 });
 
+const userToken = {
+	payload: { sub: "github:1", provider: "github" },
+	protectedHeader: { alg: "HS256" },
+};
+const adminToken = {
+	payload: { sub: "admin", role: "admin" },
+	protectedHeader: { alg: "HS256" },
+};
+const newLocation = {
+	name: "Place",
+	type: "park",
+	address: "1 St",
+	contact: "555",
+	coords: { latitude: 1, longitude: 2 },
+};
+
+describe("POST /locations", () => {
+	it("returns 401 without a token", async () => {
+		const res = await request(app).post("/locations").send(newLocation);
+		expect(res.status).toBe(401);
+		expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+	});
+
+	it("returns 401 for a token with a bad signature", async () => {
+		hoisted.jwtVerify.mockRejectedValue(new Error("bad signature"));
+		const res = await request(app)
+			.post("/locations")
+			.set("Authorization", "Bearer bad-token")
+			.send(newLocation);
+		expect(res.status).toBe(401);
+		expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+	});
+
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue(userToken);
+		const res = await request(app)
+			.post("/locations")
+			.set("Authorization", "Bearer user-token")
+			.send(newLocation);
+		expect(res.status).toBe(403);
+		expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+	});
+
+	it("creates the location for an admin token", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.locationsCreate.mockResolvedValue({});
+		const res = await request(app)
+			.post("/locations")
+			.set("Authorization", "Bearer admin-token")
+			.send({
+				...newLocation,
+				image_url:
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
+			});
+		expect(res.status).toBe(201);
+		expect(hoisted.locationsCreate).toHaveBeenCalledWith({
+			data: expect.objectContaining({
+				name: "Place",
+				image_url:
+					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
+			}),
+		});
+	});
+});
+
+describe("PATCH /locations", () => {
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue(userToken);
+		const res = await request(app)
+			.patch("/locations")
+			.set("Authorization", "Bearer user-token")
+			.send({ field: { id: 1, type: "name", info: "New" } });
+		expect(res.status).toBe(403);
+		expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+	});
+
+	it.each(["id", "role", "__proto__"])(
+		"returns 400 when field.type is %s",
+		async (type) => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token")
+				.send({ field: { id: 1, type, info: "x" } });
+			expect(res.status).toBe(400);
+			expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+		},
+	);
+
+	it("returns 400 for an image_url from another host", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		const res = await request(app)
+			.patch("/locations")
+			.set("Authorization", "Bearer admin-token")
+			.send({
+				field: {
+					id: 1,
+					type: "image_url",
+					info: "https://evil.example/locations/a.webp",
+				},
+			});
+		expect(res.status).toBe(400);
+		expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+	});
+
+	it("updates an editable field for an admin token", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.locationsUpdate.mockResolvedValue({});
+		const res = await request(app)
+			.patch("/locations")
+			.set("Authorization", "Bearer admin-token")
+			.send({ field: { id: 1, type: "name", info: "New" } });
+		expect(res.status).toBe(200);
+		expect(hoisted.locationsUpdate).toHaveBeenCalledWith({
+			where: { id: 1 },
+			data: { name: "New" },
+		});
+	});
+});
+
 describe("GET /pending-locations", () => {
 	it("returns 200 and a list of pending locations", async () => {
 		const res = await request(app).get("/pending-locations");
@@ -478,7 +602,7 @@ describe("DELETE /pending-location/:id", () => {
 		});
 	});
 
-	it("returns 500 when JWT is expired", async () => {
+	it("returns 401 when JWT is expired", async () => {
 		hoisted.jwtVerify.mockRejectedValue(
 			new jose.errors.JWTExpired("expired", {} as JWTPayload),
 		);
@@ -487,25 +611,50 @@ describe("DELETE /pending-location/:id", () => {
 			.delete("/pending-locations/10")
 			.set("Authorization", "Bearer expired-token");
 
-		expect(res.status).toBe(500);
-		expect(loggerErrorSpy).toHaveBeenCalledWith(
-			{ err: expect.any(Error) },
-			"Error on trying deleting a pending location | JWT is expired",
-		);
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
 	});
 
-	it("returns 500 when JWT verification fails with other error", async () => {
+	it("returns 401 when JWT verification fails with other error", async () => {
 		hoisted.jwtVerify.mockRejectedValue(new Error("bad token"));
 
 		const res = await request(app)
 			.delete("/pending-locations/10")
 			.set("Authorization", "Bearer bad-token");
 
-		expect(res.status).toBe(500);
-		expect(loggerErrorSpy).toHaveBeenCalledWith(
-			{ err: expect.any(Error) },
-			"Error on trying deleting a pending location | JWT verification failed or delete error",
-		);
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+	});
+
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue({
+			payload: { sub: "github:1", provider: "github" },
+			protectedHeader: { alg: "HS256" },
+		});
+
+		const res = await request(app)
+			.delete("/pending-locations/10")
+			.set("Authorization", "Bearer user-token");
+
+		expect(res.status).toBe(403);
+		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+	});
+
+	it("deletes the pending location for an admin token", async () => {
+		hoisted.jwtVerify.mockResolvedValue({
+			payload: { sub: "admin", role: "admin" },
+			protectedHeader: { alg: "HS256" },
+		});
+		hoisted.pendingDelete.mockResolvedValue({});
+
+		const res = await request(app)
+			.delete("/pending-locations/10")
+			.set("Authorization", "Bearer admin-token");
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
+			where: { id: 10 },
+		});
 	});
 
 	it.skip("returns 500 when delete throws", async () => {

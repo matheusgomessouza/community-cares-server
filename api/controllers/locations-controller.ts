@@ -1,9 +1,18 @@
-import * as jose from "jose";
 import { Request, Response } from "express";
 import { LocationsRetrieveService } from "api/services/locations/retrieve.js";
 import { LocationsCreateService } from "api/services/locations/create.js";
 import { isStoredImageUrl } from "api/lib/stored-image-url.js";
+import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { LocationsUpdateService } from "api/services/locations/update.js";
+
+const EDITABLE_FIELDS = new Set([
+	"name",
+	"type",
+	"address",
+	"contact",
+	"coords",
+	"image_url",
+]);
 
 export class LocationsController {
 	async getLocations(res: Response) {
@@ -35,22 +44,12 @@ export class LocationsController {
 			});
 		}
 
-		if (
-			!req.headers.authorization ||
-			!req.headers.authorization.startsWith("Bearer ")
-		) {
-			return res.status(401).json({ message: "Unauthorized" });
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
 		}
 
-		const access_token = req.headers.authorization.split(" ")[1];
-
-		const secret = new TextEncoder().encode(process.env.AUTH_SECRET_KEY);
-
 		try {
-			await jose.jwtVerify(access_token, secret, {
-				algorithms: ["HS256"],
-			});
-
 			const locationsCreateService = new LocationsCreateService();
 			const response = await locationsCreateService.createLocation(
 				id,
@@ -76,22 +75,35 @@ export class LocationsController {
 	async updateLocation(req: Request, res: Response) {
 		const { field } = req.body;
 
-		if (
-			!req.headers.authorization ||
-			!req.headers.authorization.startsWith("Bearer ")
-		) {
-			return res.status(401).json({ message: "Unauthorized" });
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
 		}
 
-		const access_token = req.headers.authorization.split(" ")[1];
+		// The repository writes { [field.type]: field.info }, so field.type
+		// must name an editable column, and image_url passes the same check as
+		// POST /locations.
+		if (
+			!field ||
+			typeof field.type !== "string" ||
+			!EDITABLE_FIELDS.has(field.type)
+		) {
+			return res.status(400).json({
+				message: `Error: field.type must be one of ${[...EDITABLE_FIELDS].join(", ")}.`,
+			});
+		}
 
-		const secret = new TextEncoder().encode(process.env.AUTH_SECRET_KEY);
+		if (
+			field.type === "image_url" &&
+			field.info !== null &&
+			!isStoredImageUrl(field.info)
+		) {
+			return res.status(400).json({
+				message: "Error: image_url must come from POST /uploads.",
+			});
+		}
 
 		try {
-			await jose.jwtVerify(access_token, secret, {
-				algorithms: ["HS256"],
-			});
-
 			const locationsUpdateService = new LocationsUpdateService();
 			const response = await locationsUpdateService.updateLocation(field);
 

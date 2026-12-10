@@ -55,7 +55,7 @@ router.post("/authenticate", async (req: Request, res: Response) => {
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: The database refused the admin user, for example a repeated username
+ *         description: The username is already in use
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:

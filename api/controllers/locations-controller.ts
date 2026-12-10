@@ -4,6 +4,8 @@ import { LocationsCreateService } from "api/services/locations/create.js";
 import { isStoredImageUrl } from "api/lib/stored-image-url.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { LocationsUpdateService } from "api/services/locations/update.js";
+import { logger } from "api/lib/logger.js";
+import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
 const EDITABLE_FIELDS = new Set([
 	"name",
@@ -13,6 +15,13 @@ const EDITABLE_FIELDS = new Set([
 	"coords",
 	"image_url",
 ]);
+
+function positiveId(value: unknown): number | undefined {
+	const id = typeof value === "string" ? Number(value) : value;
+	return typeof id === "number" && Number.isSafeInteger(id) && id > 0
+		? id
+		: undefined;
+}
 
 export class LocationsController {
 	async getLocations(res: Response) {
@@ -26,7 +35,14 @@ export class LocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
-			res.status(500).json({ message: error });
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"GET /locations failed",
+			);
+			res.status(500).json({
+				message:
+					"Error: Unable to load the locations, please try again.",
+			});
 		}
 	}
 
@@ -49,10 +65,20 @@ export class LocationsController {
 			return res.status(admin.status).json({ message: admin.message });
 		}
 
+		// The admin approves a pending location with its id. Without an id the
+		// route only publishes the location.
+		const pendingId =
+			id === undefined || id === null ? undefined : positiveId(id);
+		if (pendingId === undefined && id !== undefined && id !== null) {
+			return res
+				.status(400)
+				.json({ message: "Error: id must be a positive integer." });
+		}
+
 		try {
 			const locationsCreateService = new LocationsCreateService();
 			const response = await locationsCreateService.createLocation(
-				id,
+				pendingId,
 				name,
 				type,
 				address,
@@ -65,9 +91,24 @@ export class LocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
+			const code = prismaErrorCode(error);
+			if (code === "P2002") {
+				return res
+					.status(409)
+					.json({ message: "Error: This location already exists." });
+			}
+			if (code === "P2025") {
+				return res.status(404).json({
+					message: "Error: The pending location does not exist.",
+				});
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"POST /locations failed",
+			);
 			res.status(500).json({
-				message: "Error on trying creating a location",
-				messageError: error,
+				message:
+					"Error: Unable to create the location, please try again.",
 			});
 		}
 	}
@@ -93,6 +134,14 @@ export class LocationsController {
 			});
 		}
 
+		if (positiveId(field.id) === undefined) {
+			return res
+				.status(400)
+				.json({
+					message: "Error: field.id must be a positive integer.",
+				});
+		}
+
 		if (
 			field.type === "image_url" &&
 			field.info !== null &&
@@ -112,9 +161,18 @@ export class LocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
+			if (prismaErrorCode(error) === "P2025") {
+				return res
+					.status(404)
+					.json({ message: "Error: The location does not exist." });
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"PATCH /locations failed",
+			);
 			res.status(500).json({
-				message: "Error on trying updating location data",
-				messageError: error,
+				message:
+					"Error: Unable to update the location, please try again.",
 			});
 		}
 	}

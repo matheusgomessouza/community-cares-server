@@ -2,20 +2,13 @@ import { PendingLocationsRepository } from "api/repositories/pending-locations-r
 
 export class PendingLocationsDeleteService {
 	async deletePendingLocationById(id: number) {
-		try {
-			const pendingLocationsRepository = new PendingLocationsRepository();
+		const pendingLocationsRepository = new PendingLocationsRepository();
 
-			await pendingLocationsRepository.deletePendingLocationById(id);
+		await pendingLocationsRepository.deletePendingLocationById(id);
 
-			return {
-				message: "Pending Location successfully deleted!",
-				payload: null,
-			};
-		} catch (error) {
-			return {
-				message: error instanceof Error ? error.message : String(error),
-				payload: null,
-			};
-		}
+		return {
+			message: "Pending Location successfully deleted!",
+			payload: null,
+		};
 	}
 }

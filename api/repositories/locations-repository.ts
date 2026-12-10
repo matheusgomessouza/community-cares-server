@@ -2,28 +2,34 @@ import { PrismaClient } from "@prisma/client";
 
 const prisma = new PrismaClient();
 
+type LocationData = {
+	name: string;
+	type: string;
+	address: string;
+	contact: string;
+	coords: { latitude: number; longitude: number };
+	image_url?: string;
+};
+
 export class LocationsRepository {
 	async getAllLocations() {
 		return await prisma.locations.findMany();
 	}
 
-	async createLocation(
-		name: string,
-		type: string,
-		address: string,
-		contact: string,
-		coords: { latitude: number; longitude: number },
-		image_url?: string,
-	) {
-		return await prisma.locations.create({
-			data: {
-				name,
-				type,
-				address,
-				contact,
-				coords,
-				image_url,
-			},
+	async createLocation(data: LocationData) {
+		return await prisma.locations.create({ data });
+	}
+
+	/**
+	 * Approves a pending location. The new row and the removal of the pending
+	 * row commit together: before, a failed delete left the pending row, and
+	 * the next approval hit the unique key of the published location.
+	 */
+	async approvePendingLocation(pendingId: number, data: LocationData) {
+		return await prisma.$transaction(async (tx) => {
+			const location = await tx.locations.create({ data });
+			await tx.pendingLocations.delete({ where: { id: pendingId } });
+			return location;
 		});
 	}
 

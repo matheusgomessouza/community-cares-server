@@ -55,6 +55,50 @@ describe("loadSecrets", () => {
 		await expect(loadSecrets()).rejects.toThrow("HTTP 403");
 	});
 
+	it("names the GCP status and reason of a refused read", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: false,
+				status: 403,
+				json: async () => ({
+					error: {
+						code: 403,
+						message: "Billing is disabled for project 123.",
+						status: "PERMISSION_DENIED",
+						details: [{ reason: "BILLING_DISABLED" }],
+					},
+				}),
+			})),
+		);
+
+		await expect(loadSecrets()).rejects.toThrow(
+			/^Secret Manager returned HTTP 403 \(PERMISSION_DENIED, BILLING_DISABLED\) for ccs-/,
+		);
+	});
+
+	it("keeps free text of the GCP answer out of the error", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: false,
+				status: 403,
+				json: async () => ({
+					error: {
+						status: "denied\nFAKE LOG LINE",
+						details: [{ reason: "x".repeat(10) }],
+					},
+				}),
+			})),
+		);
+
+		const error = await loadSecrets().catch((e: Error) => e);
+		expect(error).toBeInstanceOf(Error);
+		expect((error as Error).message).toMatch(
+			/^Secret Manager returned HTTP 403 for ccs-/,
+		);
+	});
+
 	it("throws when a secret is still a placeholder", async () => {
 		vi.stubGlobal(
 			"fetch",

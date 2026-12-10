@@ -1,6 +1,7 @@
 import * as jose from "jose";
 import { Response } from "express";
 import { envs } from "env.js";
+import { ACCESS_TOKEN_TYP, REFRESH_TOKEN_TYP } from "api/lib/token-types.js";
 
 const ACCESS_EXPIRES_IN = "15m";
 const REFRESH_EXPIRES_IN = "30d";
@@ -20,7 +21,7 @@ if (!rawRefreshSecret) {
 const refreshSecret = new TextEncoder().encode(rawRefreshSecret);
 export async function createAccessToken(payload: jose.JWTPayload = {}) {
 	return await new jose.SignJWT(payload)
-		.setProtectedHeader({ alg: "HS256" })
+		.setProtectedHeader({ alg: "HS256", typ: ACCESS_TOKEN_TYP })
 		.setIssuedAt()
 		.setExpirationTime(ACCESS_EXPIRES_IN)
 		.sign(accessSecret);
@@ -28,7 +29,7 @@ export async function createAccessToken(payload: jose.JWTPayload = {}) {
 
 export async function createRefreshToken(payload: jose.JWTPayload = {}) {
 	return await new jose.SignJWT(payload)
-		.setProtectedHeader({ alg: "HS256" })
+		.setProtectedHeader({ alg: "HS256", typ: REFRESH_TOKEN_TYP })
 		.setIssuedAt()
 		.setExpirationTime(REFRESH_EXPIRES_IN)
 		.sign(refreshSecret);
@@ -36,7 +37,22 @@ export async function createRefreshToken(payload: jose.JWTPayload = {}) {
 
 export async function verifyRefreshToken(token: string) {
 	try {
-		const { payload } = await jose.jwtVerify(token, refreshSecret);
+		const { payload, protectedHeader } = await jose.jwtVerify(
+			token,
+			refreshSecret,
+			{ algorithms: ["HS256"], requiredClaims: ["exp"] },
+		);
+
+		// Refresh tokens signed before the typ header have no typ and live up
+		// to 30 days, so a missing typ still passes. An access token never
+		// does: it would turn a 15-minute token into a new 30-day session.
+		if (
+			protectedHeader.typ !== undefined &&
+			protectedHeader.typ !== REFRESH_TOKEN_TYP
+		) {
+			return null;
+		}
+
 		return payload;
 	} catch (err) {
 		return null;

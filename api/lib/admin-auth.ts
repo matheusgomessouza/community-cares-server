@@ -1,4 +1,5 @@
 import * as jose from "jose";
+import { ACCESS_TOKEN_TYP } from "api/lib/token-types.js";
 
 export type AdminCheck =
 	| { ok: true }
@@ -23,6 +24,8 @@ export async function verifyAdminRequest(
 	try {
 		({ payload } = await jose.jwtVerify(authorization.slice(7), secret, {
 			algorithms: ["HS256"],
+			typ: ACCESS_TOKEN_TYP,
+			requiredClaims: ["exp"],
 		}));
 	} catch {
 		return { ok: false, status: 401, message: "Unauthorized" };

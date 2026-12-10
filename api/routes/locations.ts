@@ -20,6 +20,8 @@ const locationsController = new LocationsController();
  *               type: array
  *               items:
  *                 $ref: '#/components/schemas/Location'
+ *       500:
+ *         description: The database failed
  */
 router.get("/", async (_: Request, res: Response) => {
 	await locationsController.getLocations(res);
@@ -43,13 +45,17 @@ router.get("/", async (_: Request, res: Response) => {
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: image_url does not come from POST /uploads
+ *         description: id is not a positive integer, or image_url does not come from POST /uploads
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:
  *         description: The access token has no admin role
+ *       404:
+ *         description: The pending location of this id does not exist
+ *       409:
+ *         description: The location is already published
  *       500:
- *         description: Error creating location
+ *         description: The database failed. The location is not published, and the pending location stays.
  */
 router.post("/", async (req: Request, res: Response) => {
 	await locationsController.createLocation(req, res);
@@ -73,13 +79,15 @@ router.post("/", async (req: Request, res: Response) => {
  *       200:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: field.type is not an editable column, or image_url does not come from POST /uploads
+ *         description: field.id is not a positive integer, field.type is not an editable column, or image_url does not come from POST /uploads
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:
  *         description: The access token has no admin role
+ *       404:
+ *         description: The location does not exist
  *       500:
- *         description: Error updating location
+ *         description: The database failed
  */
 router.patch("/", async (req: Request, res: Response) => {
 	await locationsController.updateLocation(req, res);

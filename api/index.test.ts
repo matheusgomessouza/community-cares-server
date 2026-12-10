@@ -1078,6 +1078,17 @@ describe("database failures", () => {
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
 	});
 
+	it("POST /pending-locations returns the new row", async () => {
+		hoisted.validateGithubToken.mockResolvedValue(200);
+		hoisted.pendingCreate.mockResolvedValueOnce({ id: 12, name: "Place" });
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Authorization", "Bearer token")
+			.send(pendingBody);
+		expect(res.status).toBe(200);
+		expect(res.body.payload).toEqual({ id: 12, name: "Place" });
+	});
+
 	it("POST /pending-locations answers 409 for a location already in the queue", async () => {
 		hoisted.validateGithubToken.mockResolvedValue(200);
 		hoisted.pendingCreate.mockRejectedValueOnce(prismaError("P2002"));

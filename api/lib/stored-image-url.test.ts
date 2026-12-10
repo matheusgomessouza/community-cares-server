@@ -40,6 +40,11 @@ describe("isStoredImageUrl", () => {
 		"locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp#x",
 		"locations/sub/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 		"locations/",
+		"locations/------------------------------------.webp",
+		"locations/0b6f2c1e9d3a4f5b8c7d1e2f3a4b5c6d0000.webp",
+		"locations/0B6F2C1E-9D3A-4F5B-8C7D-1E2F3A4B5C6D.webp",
+		"locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.svg",
+		"locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.WEBP",
 	])(
 		"rejects the path %s, which leaves locations/ or is not an uploaded key",
 		(path) => {

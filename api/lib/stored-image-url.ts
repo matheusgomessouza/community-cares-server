@@ -1,7 +1,9 @@
 import { envs } from "env.js";
 
-// POST /uploads writes only keys of this form (api/services/storage/s3.ts).
-const STORED_KEY = /^[0-9a-f-]{36}\.[a-z0-9]+$/;
+// POST /uploads writes only keys of this form: a randomUUID() and the extension
+// that api/lib/image.ts reads from the bytes (api/services/storage/s3.ts).
+const STORED_KEY =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|webp)$/;
 
 /**
  * A client can send any string as image_url. Only a URL under the bucket that

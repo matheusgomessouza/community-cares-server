@@ -37,6 +37,8 @@ export function redactUrl(url: string | undefined): string | undefined {
 			} catch {
 				// A malformed escape keeps the raw key, which the set does not match.
 			}
+			// The query parser reads "token[]" and "token[x]" as the key "token".
+			key = key.replace(/\[.*$/, "").trim();
 			return SENSITIVE_QUERY_KEYS.has(key.toLowerCase())
 				? `${rawKey}=${CENSOR}`
 				: pair;
@@ -51,7 +53,7 @@ export function redactQuery(query: unknown): unknown {
 	return Object.fromEntries(
 		Object.entries(query as Record<string, unknown>).map(([key, value]) => [
 			key,
-			SENSITIVE_QUERY_KEYS.has(key.toLowerCase()) ? CENSOR : value,
+			SENSITIVE_QUERY_KEYS.has(key.trim().toLowerCase()) ? CENSOR : value,
 		]),
 	);
 }

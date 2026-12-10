@@ -18,6 +18,10 @@ function appWithCapturedLog() {
 	app.get("/admin-users/password-reset/validate", (_req, res) => {
 		res.status(400).json({ valid: false });
 	});
+	app.post("/auth/refresh", (_req, res) => {
+		res.cookie("refresh", "CANARY-refresh-jwt", { httpOnly: true });
+		res.status(200).json({ ok: true });
+	});
 	return { app, lines };
 }
 
@@ -41,6 +45,20 @@ describe("HTTP request log", () => {
 	});
 });
 
+describe("HTTP response log", () => {
+	it("does not write the refresh cookie of the answer", async () => {
+		const { app, lines } = appWithCapturedLog();
+
+		await request(app).post("/auth/refresh");
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(lines.length).toBeGreaterThan(0);
+		expect(lines.join("")).not.toContain("CANARY-refresh-jwt");
+		const entry = JSON.parse(lines[lines.length - 1]);
+		expect(entry.res.headers["set-cookie"]).toBe("[REDACTED]");
+	});
+});
+
 describe("redactUrl", () => {
 	it.each([
 		["/a", "/a"],
@@ -51,6 +69,10 @@ describe("redactUrl", () => {
 		["/a?code=x&state=y", "/a?code=[REDACTED]&state=y"],
 		["/a?token=x#part", "/a?token=[REDACTED]"],
 		["/a?%E0%A4%A=1", "/a?%E0%A4%A=1"],
+		["/a?token[]=x", "/a?token[]=[REDACTED]"],
+		["/a?token[a]=x", "/a?token[a]=[REDACTED]"],
+		["/a?token%5B%5D=x", "/a?token%5B%5D=[REDACTED]"],
+		["/a?token+=x", "/a?token+=[REDACTED]"],
 	])("writes %s as %s", (input, expected) => {
 		expect(redactUrl(input)).toBe(expected);
 	});

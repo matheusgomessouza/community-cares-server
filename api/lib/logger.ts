@@ -18,6 +18,9 @@ export const loggerOptions: LoggerOptions = {
 		paths: [
 			"req.headers.authorization",
 			"req.headers.cookie",
+			// pino-http logs the response headers. The sign-in and /auth/refresh
+			// answers set the refresh cookie, which is valid for 30 days.
+			'res.headers["set-cookie"]',
 			"password",
 			"token",
 			"refreshToken",

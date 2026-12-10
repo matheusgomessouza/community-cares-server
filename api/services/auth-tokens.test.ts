@@ -42,6 +42,18 @@ describe("access and refresh tokens that share one key", () => {
 		},
 	);
 
+	it("signs 2 different refresh tokens in the same second", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+		try {
+			const first = await tokens.createRefreshToken({ sub: "admin" });
+			const second = await tokens.createRefreshToken({ sub: "admin" });
+			expect(second).not.toBe(first);
+			expect(jose.decodeJwt(first).jti).toEqual(expect.any(String));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("refuses an access token as a refresh token", async () => {
 		const access = await tokens.createAccessToken({ sub: "admin" });
 		expect(await tokens.verifyRefreshToken(access)).toBeNull();

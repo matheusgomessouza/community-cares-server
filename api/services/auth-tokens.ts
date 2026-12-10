@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as jose from "jose";
 import { Response } from "express";
 import { envs } from "env.js";
@@ -34,6 +35,10 @@ export async function createAccessToken(payload: jose.JWTPayload = {}) {
 export async function createRefreshToken(payload: jose.JWTPayload = {}) {
 	return await new jose.SignJWT(payload)
 		.setProtectedHeader({ alg: "HS256", typ: REFRESH_TOKEN_TYP })
+		// Without jti, a refresh in the same second as the sign-in signed the
+		// same token again. The store saved it and then revoked the old one,
+		// which was the same key, so the session ended.
+		.setJti(randomUUID())
 		.setIssuedAt()
 		.setExpirationTime(REFRESH_EXPIRES_IN)
 		.sign(refreshSecret);

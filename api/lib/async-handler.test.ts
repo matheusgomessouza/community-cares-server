@@ -6,16 +6,16 @@ import { describe, expect, it, vi } from "vitest";
 import { logger } from "api/lib/logger.js";
 import { asyncHandler, errorHandler } from "./async-handler.js";
 
-function app(handler: express.RequestHandler) {
+function app(...handlers: express.RequestHandler[]) {
 	const server = express();
 	server.use(bodyParser.json());
-	server.post("/", handler);
+	server.post("/", ...handlers);
 	server.use(errorHandler);
 	return server;
 }
 
 describe("asyncHandler and errorHandler", () => {
-	it("answers 500 for a rejected route, without the error text", async () => {
+	it("answers JSON 500 for a rejected route, without the error text", async () => {
 		const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
 		const res = await request(
 			app(
@@ -26,7 +26,8 @@ describe("asyncHandler and errorHandler", () => {
 		).post("/");
 
 		expect(res.status).toBe(500);
-		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+		expect(res.type).toBe("application/json");
+		expect(res.text).not.toContain("db.internal");
 		expect(logError).toHaveBeenCalledWith(
 			{ db: { name: "Error", code: undefined } },
 			"Unhandled route error",
@@ -35,7 +36,7 @@ describe("asyncHandler and errorHandler", () => {
 		logError.mockRestore();
 	});
 
-	it("keeps the 400 of a malformed JSON body", async () => {
+	it("keeps the 400 of a malformed JSON body, as JSON", async () => {
 		const res = await request(
 			app(asyncHandler(async (_req, res) => res.sendStatus(204))),
 		)
@@ -44,7 +45,26 @@ describe("asyncHandler and errorHandler", () => {
 			.send('{"name": "x", "password": "secret"');
 
 		expect(res.status).toBe(400);
-		expect(JSON.stringify(res.body)).not.toContain("secret");
+		expect(res.type).toBe("application/json");
+		expect(res.body).toEqual({ message: "Error: Invalid request." });
+		expect(res.text).not.toContain("secret");
+	});
+
+	it("answers 500 for a 4xx error that a parser did not mark as exposed", async () => {
+		const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
+		const res = await request(
+			app(
+				asyncHandler(async () => {
+					throw Object.assign(new Error("upstream said 401"), {
+						status: 401,
+					});
+				}),
+			),
+		).post("/");
+
+		expect(res.status).toBe(500);
+		expect(logError).toHaveBeenCalled();
+		logError.mockRestore();
 	});
 
 	it("survives an error object with a getter that throws", async () => {
@@ -63,6 +83,28 @@ describe("asyncHandler and errorHandler", () => {
 		).post("/");
 
 		expect(res.status).toBe(500);
+		expect(res.type).toBe("application/json");
+		logError.mockRestore();
+	});
+
+	it("closes the response without the stack when the route fails after it answered", async () => {
+		const logError = vi.spyOn(logger, "error").mockImplementation(() => {});
+		const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+		const server = app(
+			asyncHandler(async (_req, res) => {
+				res.status(200).write("partial");
+				throw new Error("after send hunter2");
+			}),
+		);
+		// Express prints the stack only outside the "test" env.
+		server.set("env", "development");
+		const res = await request(server)
+			.post("/")
+			.catch((error: Error) => error);
+
+		expect(res).toBeDefined();
+		expect(JSON.stringify(stderr.mock.calls)).not.toContain("hunter2");
+		stderr.mockRestore();
 		logError.mockRestore();
 	});
 });

@@ -182,6 +182,7 @@ vi.mock("api/services/auth-tokens.js", () => ({
 	createAccessToken: vi.fn().mockResolvedValue("mock-access-token"),
 	createRefreshToken: vi.fn().mockResolvedValue("mock-refresh-token"),
 	setRefreshCookie: vi.fn(),
+	clearRefreshCookie: vi.fn(),
 	verifyRefreshToken: hoisted.verifyRefreshToken,
 }));
 
@@ -190,6 +191,7 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 	RefreshTokensRepository: class {
 		save = vi.fn().mockResolvedValue(undefined);
 		isRevoked = vi.fn().mockResolvedValue(false);
+		revoke = vi.fn().mockResolvedValue(undefined);
 	},
 }));
 
@@ -1244,18 +1246,19 @@ describe("database failures", () => {
 
 describe("malformed cookies", () => {
 	it.each([
-		["POST", "/auth/refresh"],
-		["GET", "/auth/me"],
-		["POST", "/auth/logout"],
+		["POST", "/auth/refresh", 401],
+		["GET", "/auth/me", 401],
+		["POST", "/auth/logout", 200],
 	])(
-		"%s %s answers and the process stays up with Cookie: a=%%",
-		async (method, path) => {
+		"%s %s answers %i and the process stays up with Cookie: a=%%",
+		async (method, path, status) => {
+			hoisted.verifyRefreshToken.mockResolvedValueOnce(null);
 			const call =
 				method === "GET"
 					? request(app).get(path)
 					: request(app).post(path);
 			const res = await call.set("Cookie", "a=%; refresh=%E0%A4%A");
-			expect(res.status).toBeLessThan(600);
+			expect(res.status).toBe(status);
 			const health = await request(app).get("/");
 			expect(health.status).toBe(200);
 		},
@@ -1277,5 +1280,18 @@ describe("malformed cookies", () => {
 			.send({ name: "Place" });
 		expect(res.status).toBe(401);
 		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+});
+
+describe("app error handler", () => {
+	it("answers JSON 400 for a malformed JSON body", async () => {
+		const res = await request(app)
+			.post("/auth/refresh")
+			.set("Content-Type", "application/json")
+			.send('{"refresh_token": "secret-value"');
+		expect(res.status).toBe(400);
+		expect(res.type).toBe("application/json");
+		expect(res.body).toEqual({ message: "Error: Invalid request." });
+		expect(res.text).not.toContain("secret-value");
 	});
 });

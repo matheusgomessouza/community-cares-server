@@ -20,16 +20,18 @@ export function asyncHandler(
 }
 
 /**
- * The last middleware of the app. A 4xx error from a parser (malformed
- * JSON, body too large) keeps its status. Any other error answers 500.
- * The log and the body never carry the error text, because a Prisma or a
- * parser message can quote the request values.
+ * The last middleware of the app. A 4xx error that a parser marks with
+ * expose (malformed JSON, body too large) keeps its status. Any other error
+ * answers 500. The log and the body never carry the error text, because a
+ * Prisma or a parser message can quote the request values.
  */
 export function errorHandler(
 	error: unknown,
 	_req: Request,
 	res: Response,
-	next: NextFunction,
+	// Express treats a middleware as an error handler only with 4 parameters.
+	// eslint-disable-next-line @typescript-eslint/no-unused-vars
+	_next: NextFunction,
 ) {
 	const status = clientStatus(error);
 
@@ -37,8 +39,11 @@ export function errorHandler(
 		logger.error({ db: dbErrorSummary(error) }, "Unhandled route error");
 	}
 
+	// The default Express handler would print the message and the stack.
+	// The response already started, so the only correct end is to close it.
 	if (res.headersSent) {
-		return next(error);
+		res.destroy();
+		return;
 	}
 
 	return status === undefined
@@ -50,8 +55,14 @@ export function errorHandler(
 
 function clientStatus(error: unknown): number | undefined {
 	try {
-		const status = (error as { status?: unknown } | null)?.status;
-		return typeof status === "number" && status >= 400 && status < 500
+		const { status, expose } = (error ?? {}) as {
+			status?: unknown;
+			expose?: unknown;
+		};
+		return expose === true &&
+			typeof status === "number" &&
+			status >= 400 &&
+			status < 500
 			? status
 			: undefined;
 	} catch {

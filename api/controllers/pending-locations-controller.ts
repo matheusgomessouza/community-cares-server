@@ -1,4 +1,3 @@
-import * as jose from "jose";
 import { Request, Response } from "express";
 import { logger } from "api/lib/logger.js";
 import {
@@ -10,6 +9,7 @@ import { getBearerToken, hasValidSession } from "api/lib/session.js";
 import { PendingLocationsCreateService } from "api/services/pending-locations/create.js";
 import { PendingLocationsRetrieveService } from "api/services/pending-locations/retrieve.js";
 import { PendingLocationsDeleteService } from "api/services/pending-locations/delete.js";
+import { verifyAdminRequest } from "api/lib/admin-auth.js";
 
 export class PendingLocationsController {
 	async getAllPendingLocations(_: Request, res: Response) {
@@ -90,21 +90,12 @@ export class PendingLocationsController {
 	async deletePendingLocation(req: Request, res: Response) {
 		const id = req.params.id;
 
-		if (
-			!req.headers.authorization ||
-			!req.headers.authorization.startsWith("Bearer ")
-		) {
-			return res.status(401).json({ message: "Unauthorized" });
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
 		}
 
-		const access_token = req.headers.authorization.split(" ")[1];
-
-		const secret = new TextEncoder().encode(process.env.AUTH_SECRET_KEY);
-
 		try {
-			await jose.jwtVerify(access_token, secret, {
-				algorithms: ["HS256"],
-			});
 			const pendingLocationsDeleteService =
 				new PendingLocationsDeleteService();
 			const response =
@@ -116,24 +107,13 @@ export class PendingLocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
-			if (error instanceof jose.errors.JWTExpired) {
-				logger.error(
-					{ err: error },
-					"Error on trying deleting a pending location | JWT is expired",
-				);
-				res.status(500).json({
-					message: error.message || String(error),
-				});
-			} else {
-				logger.error(
-					{ err: error },
-					"Error on trying deleting a pending location | JWT verification failed or delete error",
-				);
-				return res.status(500).json({
-					message:
-						error instanceof Error ? error.message : String(error),
-				});
-			}
+			logger.error(
+				{ err: error },
+				"Error on trying deleting a pending location",
+			);
+			return res.status(500).json({
+				message: error instanceof Error ? error.message : String(error),
+			});
 		}
 	}
 }

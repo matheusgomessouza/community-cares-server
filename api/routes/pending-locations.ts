@@ -72,8 +72,12 @@ router.post("/", async (req: Request, res: Response) => {
  *     responses:
  *       200:
  *         $ref: '#/components/responses/MessageResponse'
+ *       401:
+ *         description: Missing, expired or invalid access token
+ *       403:
+ *         description: The access token has no admin role
  *       500:
- *         description: JWT verification failed or other error
+ *         description: Error deleting the pending location
  */
 router.delete("/:id", async (req: Request, res: Response) => {
 	await pendingLocationsController.deletePendingLocation(req, res);

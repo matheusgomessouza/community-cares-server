@@ -21,11 +21,13 @@ export class AdminUsersCreateService {
 			);
 
 			return {
+				created: true,
 				payload: user,
 				message: "Admin user created successfully.",
 			};
 		} catch (error) {
 			return {
+				created: false,
 				message:
 					"Error[AdminUsersCreateService]: Unable to create admin user, please try again.",
 				payload: undefined,

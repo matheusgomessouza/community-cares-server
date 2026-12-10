@@ -41,8 +41,10 @@ router.post("/authenticate", async (req: Request, res: Response) => {
  * @swagger
  * /admin-users:
  *   post:
- *     summary: Create a new admin user
+ *     summary: Create a new admin user. Only an admin can call this route.
  *     tags: [Admin]
+ *     security:
+ *       - BearerAuth: []
  *     requestBody:
  *       required: true
  *       content:
@@ -52,6 +54,12 @@ router.post("/authenticate", async (req: Request, res: Response) => {
  *     responses:
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
+ *       400:
+ *         description: The database refused the admin user, for example a repeated username
+ *       401:
+ *         description: Missing, expired or invalid access token
+ *       403:
+ *         description: The access token has no admin role
  *       500:
  *         description: Error creating admin user
  */

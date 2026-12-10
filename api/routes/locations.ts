@@ -53,7 +53,7 @@ router.get("/", async (_: Request, res: Response) => {
  *       404:
  *         description: The pending location of this id does not exist
  *       409:
- *         description: The location is already published
+ *         description: The unique key of the location refused it. The migrations put id in that key, so a database built by prisma migrate deploy does not refuse a copy.
  *       500:
  *         description: The database failed. The location is not published, and the pending location stays.
  */

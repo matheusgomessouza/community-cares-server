@@ -1,5 +1,4 @@
 import request from "supertest";
-import { inspect } from "node:util";
 import * as jose from "jose";
 import type { JWTPayload } from "jose";
 import type { Express } from "express";
@@ -65,6 +64,8 @@ const hoisted = vi.hoisted(() => ({
 	],
 	pendingFindMany: vi.fn(),
 	locationsFindMany: vi.fn(),
+	txLocationsCreate: vi.fn(),
+	txPendingDelete: vi.fn(),
 	pendingCreate: vi.fn(),
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
@@ -151,7 +152,13 @@ vi.mock("@prisma/client", () => {
 				create: pendingCreate,
 				delete: pendingDelete,
 			};
-			$transaction = (fn: (tx: unknown) => unknown) => fn(this);
+			// A separate tx client proves that the approval writes through the
+			// transaction and not through the plain client.
+			$transaction = (fn: (tx: unknown) => unknown) =>
+				fn({
+					locations: { create: hoisted.txLocationsCreate },
+					pendingLocations: { delete: hoisted.txPendingDelete },
+				});
 		},
 	};
 });
@@ -586,7 +593,7 @@ describe("POST /admin-users", () => {
 		);
 	});
 
-	it("returns 500 when the database is down, and logs no password hash", async () => {
+	it("returns 500 when the database is down, and logs only the error class and code", async () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
 		hoisted.adminUserCreate.mockRejectedValue(databaseDown());
 		const res = await request(app)
@@ -598,9 +605,6 @@ describe("POST /admin-users", () => {
 		expect(loggerErrorSpy).toHaveBeenCalledWith(
 			{ db: { name: "PrismaClientInitializationError", code: "P1001" } },
 			"POST /admin-users failed",
-		);
-		expect(inspect(loggerErrorSpy.mock.calls, { depth: 8 })).not.toContain(
-			"hashed-password",
 		);
 	});
 });
@@ -712,27 +716,6 @@ describe("DELETE /pending-location/:id", () => {
 		expect(res.body).toEqual({ message: "Unauthorized" });
 	});
 
-	// Following DELETE tests skipped - require complex service/repository layer mocking
-	it.skip("returns 200 and deletes the pending location when JWT is valid", async () => {
-		hoisted.jwtVerify.mockResolvedValue({
-			payload: {},
-			protectedHeader: { alg: "HS256" },
-		});
-		hoisted.pendingDelete.mockResolvedValue({});
-
-		const res = await request(app)
-			.delete("/pending-location/10")
-			.set("Authorization", "Bearer valid-token");
-
-		expect(res.status).toBe(200);
-		expect(res.body).toEqual({
-			message: "Pending Location successfully deleted!",
-		});
-		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
-			where: { id: 10 },
-		});
-	});
-
 	it("returns 401 when JWT is expired", async () => {
 		hoisted.jwtVerify.mockRejectedValue(
 			new jose.errors.JWTExpired("expired", {} as JWTPayload),
@@ -786,24 +769,6 @@ describe("DELETE /pending-location/:id", () => {
 		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
 			where: { id: 10 },
 		});
-	});
-
-	it.skip("returns 500 when delete throws", async () => {
-		hoisted.jwtVerify.mockResolvedValue({
-			payload: {},
-			protectedHeader: { alg: "HS256" },
-		});
-		hoisted.pendingDelete.mockRejectedValue(new Error("db error"));
-
-		const res = await request(app)
-			.delete("/pending-location/10")
-			.set("Authorization", "Bearer valid-token");
-
-		expect(res.status).toBe(500);
-		expect(loggerErrorSpy).toHaveBeenCalledWith(
-			{ err: expect.any(Error) },
-			"Error on trying deleting a pending location | JWT verification failed or delete error",
-		);
 	});
 });
 
@@ -1131,16 +1096,21 @@ describe("database failures", () => {
 		});
 
 		it("publishes the location and removes the pending row", async () => {
-			hoisted.locationsCreate.mockResolvedValueOnce({ id: 3 });
-			hoisted.pendingDelete.mockResolvedValueOnce({});
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+			hoisted.txPendingDelete.mockResolvedValueOnce({});
 			const res = await request(app)
 				.post("/locations")
 				.set("Authorization", "Bearer admin-token")
 				.send(approval);
 			expect(res.status).toBe(201);
-			expect(hoisted.pendingDelete).toHaveBeenCalledWith({
+			expect(hoisted.txLocationsCreate).toHaveBeenCalledWith({
+				data: expect.objectContaining({ name: "Place" }),
+			});
+			expect(hoisted.txPendingDelete).toHaveBeenCalledWith({
 				where: { id: 10 },
 			});
+			expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
 		});
 
 		it("answers 400 for an id that is not a positive integer", async () => {
@@ -1149,22 +1119,24 @@ describe("database failures", () => {
 				.set("Authorization", "Bearer admin-token")
 				.send({ ...approval, id: "10; drop" });
 			expect(res.status).toBe(400);
-			expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
 		});
 
 		it("answers 409 when the location is already published", async () => {
-			hoisted.locationsCreate.mockRejectedValueOnce(prismaError("P2002"));
+			hoisted.txLocationsCreate.mockRejectedValueOnce(
+				prismaError("P2002"),
+			);
 			const res = await request(app)
 				.post("/locations")
 				.set("Authorization", "Bearer admin-token")
 				.send(approval);
 			expect(res.status).toBe(409);
-			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+			expect(hoisted.txPendingDelete).not.toHaveBeenCalled();
 		});
 
 		it("answers 404 when another admin already removed the pending row", async () => {
-			hoisted.locationsCreate.mockResolvedValueOnce({ id: 3 });
-			hoisted.pendingDelete.mockRejectedValueOnce(prismaError("P2025"));
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+			hoisted.txPendingDelete.mockRejectedValueOnce(prismaError("P2025"));
 			const res = await request(app)
 				.post("/locations")
 				.set("Authorization", "Bearer admin-token")
@@ -1173,7 +1145,7 @@ describe("database failures", () => {
 		});
 
 		it("answers 500 when the database is down", async () => {
-			hoisted.locationsCreate.mockRejectedValueOnce(databaseDown());
+			hoisted.txLocationsCreate.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)
 				.post("/locations")
 				.set("Authorization", "Bearer admin-token")

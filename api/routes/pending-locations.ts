@@ -57,7 +57,7 @@ router.get("/", async (req: Request, res: Response) => {
  *       401:
  *         description: Unauthorized or token expired
  *       409:
- *         description: The same location is already waiting for review
+ *         description: The unique key of the pending location refused it. The migrations put id in that key, so a database built by prisma migrate deploy does not refuse a copy.
  *       500:
  *         description: The database failed. The location is not stored.
  */

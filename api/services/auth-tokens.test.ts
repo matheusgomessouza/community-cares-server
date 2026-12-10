@@ -55,15 +55,13 @@ describe("access and refresh tokens that share one key", () => {
 		});
 	});
 
-	it("accepts a refresh token signed before the typ header", async () => {
+	it("refuses a refresh token without the typ header", async () => {
 		const old = await new jose.SignJWT({ sub: "github:1" })
 			.setProtectedHeader({ alg: "HS256" })
 			.setIssuedAt()
 			.setExpirationTime("30d")
 			.sign(new TextEncoder().encode(sharedKey));
-		expect(await tokens.verifyRefreshToken(old)).toMatchObject({
-			sub: "github:1",
-		});
+		expect(await tokens.verifyRefreshToken(old)).toBeNull();
 	});
 
 	it("refuses a refresh token without exp", async () => {

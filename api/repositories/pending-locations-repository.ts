@@ -24,7 +24,7 @@ export class PendingLocationsRepository {
 		},
 		image_url?: string,
 	) {
-		await prisma.pendingLocations.create({
+		return await prisma.pendingLocations.create({
 			data: {
 				name,
 				type,

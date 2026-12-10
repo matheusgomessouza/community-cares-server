@@ -53,6 +53,14 @@ describe("verifyAdminRequest", () => {
 		});
 	});
 
+	it("returns 401 for an admin token with % after the signature", async () => {
+		const token = await sign({ sub: "admin", role: "admin" });
+		expect(await verifyAdminRequest(`Bearer ${token}%`)).toMatchObject({
+			ok: false,
+			status: 401,
+		});
+	});
+
 	it("returns 401 for an expired admin token", async () => {
 		const token = await sign({ role: "admin" }, "-1s");
 		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({

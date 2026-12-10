@@ -187,8 +187,7 @@ export class UsersController {
 			const refreshToken = await createRefreshToken(userPayload);
 
 			const repo = new RefreshTokensRepository();
-			const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-			await repo.save(refreshToken, userPayload.sub, expiresAt);
+			await repo.save(refreshToken, userPayload.sub);
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);
@@ -331,8 +330,7 @@ export class UsersController {
 			const refreshToken = await createRefreshToken(userPayload);
 
 			const repo = new RefreshTokensRepository();
-			const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-			await repo.save(refreshToken, userPayload.sub, expiresAt);
+			await repo.save(refreshToken, userPayload.sub);
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);
@@ -351,8 +349,10 @@ export class UsersController {
 			}
 		} catch (error) {
 			logger.error({ err: error }, "Error exchanging code for token");
+			// The error message can quote the Google answer. The caller gets a
+			// fixed text, as in the GitHub sign-in.
 			return res.status(500).json({
-				message: error instanceof Error ? error.message : String(error),
+				message: "Failed to exchange the Google code",
 			});
 		}
 	}

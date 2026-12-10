@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { positiveId } from "api/lib/positive-id.js";
 import { logger } from "api/lib/logger.js";
 import {
 	validateGithubToken,
@@ -116,8 +117,8 @@ export class PendingLocationsController {
 			return res.status(admin.status).json({ message: admin.message });
 		}
 
-		const id = Number(req.params.id);
-		if (!Number.isSafeInteger(id) || id <= 0) {
+		const id = positiveId(req.params.id);
+		if (id === undefined) {
 			return res
 				.status(400)
 				.json({ message: "Error: id must be a positive integer." });

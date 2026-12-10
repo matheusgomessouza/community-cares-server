@@ -51,15 +51,21 @@ async function errorReason(response: Response): Promise<string> {
 		const body = (await response.json()) as {
 			error?: { status?: unknown; details?: { reason?: unknown }[] };
 		};
+		const details = Array.isArray(body.error?.details)
+			? body.error.details
+			: [];
 		const codes = [
 			body.error?.status,
-			...(body.error?.details ?? []).map((detail) => detail?.reason),
+			...details.map((detail) => detail?.reason),
 		].filter(
 			(code): code is string =>
 				typeof code === "string" && /^[A-Z][A-Z_]{0,63}$/.test(code),
 		);
+		// The answer chooses the length of details. The message keeps at most
+		// 5 unique codes, so 1 answer cannot write a very long log line.
+		const unique = [...new Set(codes)].slice(0, 5);
 
-		return codes.length > 0 ? ` (${codes.join(", ")})` : "";
+		return unique.length > 0 ? ` (${unique.join(", ")})` : "";
 	} catch {
 		return "";
 	}

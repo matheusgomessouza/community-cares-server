@@ -1,9 +1,18 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
+import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
 import { AdminUsersController } from "../controllers/admin-users-controller.js";
 
 const router = express.Router();
 const adminUsersController = new AdminUsersController();
+
+// Only failed sign-ins count, so an admin who signs in often is not blocked.
+const signInLimiter = createRateLimiter({
+	windowMs: 15 * 60 * 1000,
+	limit: 10,
+	skip: skipInTests,
+	skipSuccessfulRequests: true,
+});
 
 /**
  * @swagger
@@ -29,13 +38,18 @@ const adminUsersController = new AdminUsersController();
  *                   type: string
  *                 token:
  *                   type: string
+ *       400:
+ *         description: The username or the password is missing or is not a string
  *       401:
- *         description: Incorrect password
+ *         description: The username or the password is wrong. The text is the same for both cases.
+ *       429:
+ *         description: The client sent 10 failed sign-ins in 15 minutes
  *       500:
  *         description: Unable to authenticate
  */
 router.post(
 	"/authenticate",
+	signInLimiter,
 	asyncHandler(async (req: Request, res: Response) => {
 		await adminUsersController.authenticate(req, res);
 	}),

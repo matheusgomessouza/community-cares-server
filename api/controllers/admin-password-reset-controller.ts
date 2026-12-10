@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { errorSummary } from "api/lib/db-error.js";
 import { z } from "zod";
 
 import { logger } from "api/lib/logger.js";
@@ -31,7 +32,10 @@ export class AdminPasswordResetController {
 		try {
 			await new RequestPasswordResetService().request(parsed.data.email);
 		} catch (error) {
-			logger.error({ err: error }, "[password-reset] request failed");
+			logger.error(
+				{ error: errorSummary(error) },
+				"[password-reset] request failed",
+			);
 		}
 
 		return res.status(202).json({ message: GENERIC_MESSAGE });
@@ -58,7 +62,10 @@ export class AdminPasswordResetController {
 				expiresAt: result.expiresAt.toISOString(),
 			});
 		} catch (error) {
-			logger.error({ err: error }, "[password-reset] validation failed");
+			logger.error(
+				{ error: errorSummary(error) },
+				"[password-reset] validation failed",
+			);
 
 			return res
 				.status(400)
@@ -91,7 +98,10 @@ export class AdminPasswordResetController {
 				message: "Password updated. Sign in with your new password.",
 			});
 		} catch (error) {
-			logger.error({ err: error }, "[password-reset] confirm failed");
+			logger.error(
+				{ error: errorSummary(error) },
+				"[password-reset] confirm failed",
+			);
 
 			return res
 				.status(400)

@@ -1,5 +1,5 @@
 import * as jose from "jose";
-import { ACCESS_TOKEN_TYP } from "api/lib/token-types.js";
+import { ACCESS_TOKEN_TYP, isCompactJws } from "api/lib/token-types.js";
 
 export type AdminCheck =
 	| { ok: true }
@@ -18,11 +18,16 @@ export async function verifyAdminRequest(
 		return { ok: false, status: 401, message: "Unauthorized" };
 	}
 
+	const token = authorization.slice(7);
+	if (!isCompactJws(token)) {
+		return { ok: false, status: 401, message: "Unauthorized" };
+	}
+
 	const secret = new TextEncoder().encode(process.env.AUTH_SECRET_KEY);
 
 	let payload: jose.JWTPayload;
 	try {
-		({ payload } = await jose.jwtVerify(authorization.slice(7), secret, {
+		({ payload } = await jose.jwtVerify(token, secret, {
 			algorithms: ["HS256"],
 			typ: ACCESS_TOKEN_TYP,
 			requiredClaims: ["exp"],

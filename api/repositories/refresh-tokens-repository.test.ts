@@ -1,0 +1,86 @@
+import * as jose from "jose";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { RefreshTokensRepository } from "./refresh-tokens-repository.js";
+
+const secret = new TextEncoder().encode("refresh-store-test-secret");
+
+async function token(sub: string, expiresIn = "30d") {
+	return new jose.SignJWT({ sub })
+		.setProtectedHeader({ alg: "HS256", typ: "refresh+jwt" })
+		.setIssuedAt()
+		.setExpirationTime(expiresIn)
+		.sign(secret);
+}
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.restoreAllMocks();
+});
+
+describe("RefreshTokensRepository", () => {
+	it("keeps a saved token valid until its exp", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("user-a");
+
+		await repo.save(refresh, "user-a");
+
+		// The old store compared exp in seconds with Date.now() in
+		// milliseconds, so this read gave true.
+		expect(await repo.isRevoked(refresh)).toBe(false);
+		vi.setSystemTime(new Date("2027-01-08T12:00:00Z"));
+		expect(await repo.isRevoked(refresh)).toBe(false);
+		vi.setSystemTime(new Date("2027-01-09T12:00:01Z"));
+		expect(await repo.isRevoked(refresh)).toBe(true);
+	});
+
+	it("does not store a token that logout sends", async () => {
+		const repo = new RefreshTokensRepository();
+		const set = vi.spyOn(Map.prototype, "set");
+
+		await repo.revoke("x".repeat(100_000));
+
+		expect(set).not.toHaveBeenCalled();
+		expect(await repo.isRevoked("x".repeat(100_000))).toBe(true);
+	});
+
+	it("revokes a saved token", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("user-b");
+		await repo.save(refresh, "user-b");
+
+		await repo.revoke(refresh);
+
+		expect(await repo.isRevoked(refresh)).toBe(true);
+	});
+
+	it("revokes every token of 1 user and keeps the others", async () => {
+		const repo = new RefreshTokensRepository();
+		const first = await token("user-c");
+		const second = await token("user-c", "29d");
+		const other = await token("user-d");
+		await repo.save(first, "user-c");
+		await repo.save(second, "user-c");
+		await repo.save(other, "user-d");
+
+		await repo.revokeAllForUser("user-c");
+
+		expect(await repo.isRevoked(first)).toBe(true);
+		expect(await repo.isRevoked(second)).toBe(true);
+		expect(await repo.isRevoked(other)).toBe(false);
+	});
+
+	it("removes expired tokens when it saves a new one", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+		const repo = new RefreshTokensRepository();
+		const old = await token("user-e", "1m");
+		await repo.save(old, "user-e");
+		vi.setSystemTime(new Date("2026-12-10T12:02:00Z"));
+		const remove = vi.spyOn(Map.prototype, "delete");
+
+		await repo.save(await token("user-f"), "user-f");
+
+		expect(remove).toHaveBeenCalledWith(old);
+	});
+});

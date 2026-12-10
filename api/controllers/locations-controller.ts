@@ -1,4 +1,6 @@
 import { Request, Response } from "express";
+import { positiveId } from "api/lib/positive-id.js";
+import { PendingLocationNotFoundError } from "api/repositories/locations-repository.js";
 import { LocationsRetrieveService } from "api/services/locations/retrieve.js";
 import { LocationsCreateService } from "api/services/locations/create.js";
 import { isStoredImageUrl } from "api/lib/stored-image-url.js";
@@ -15,13 +17,6 @@ const EDITABLE_FIELDS = new Set([
 	"coords",
 	"image_url",
 ]);
-
-function positiveId(value: unknown): number | undefined {
-	const id = typeof value === "string" ? Number(value) : value;
-	return typeof id === "number" && Number.isSafeInteger(id) && id > 0
-		? id
-		: undefined;
-}
 
 export class LocationsController {
 	async getLocations(res: Response) {
@@ -97,7 +92,7 @@ export class LocationsController {
 					.status(409)
 					.json({ message: "Error: This location already exists." });
 			}
-			if (code === "P2025") {
+			if (error instanceof PendingLocationNotFoundError) {
 				return res.status(404).json({
 					message: "Error: The pending location does not exist.",
 				});
@@ -135,11 +130,9 @@ export class LocationsController {
 		}
 
 		if (positiveId(field.id) === undefined) {
-			return res
-				.status(400)
-				.json({
-					message: "Error: field.id must be a positive integer.",
-				});
+			return res.status(400).json({
+				message: "Error: field.id must be a positive integer.",
+			});
 		}
 
 		if (

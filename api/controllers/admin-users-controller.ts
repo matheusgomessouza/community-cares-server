@@ -13,9 +13,15 @@ import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
 export class AdminUsersController {
 	async authenticate(req: Request, res: Response) {
-		const { username, password, env } = req.body;
+		const { username, password, env } = req.body ?? {};
 
-		if (!username || !password) {
+		// A non-string value reached Prisma and argon2 and answered 500.
+		if (
+			typeof username !== "string" ||
+			typeof password !== "string" ||
+			!username ||
+			!password
+		) {
 			return res
 				.status(400)
 				.json({ message: "Error: Username and password are required" });
@@ -25,13 +31,15 @@ export class AdminUsersController {
 			new AdminUsersAuthenticateService();
 
 		try {
-			const response = await adminUsersAuthenticateService.authenticate(
+			const valid = await adminUsersAuthenticateService.authenticate(
 				username,
 				password,
 			);
 
-			if (typeof response === "object" && response.message) {
-				return res.status(401).json({ message: response.message });
+			if (!valid) {
+				return res
+					.status(401)
+					.json({ message: "Error: Invalid username or password." });
 			} else {
 				const accessToken = await createAccessToken({
 					sub: username,
@@ -59,6 +67,10 @@ export class AdminUsersController {
 				}
 			}
 		} catch (error) {
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"POST /admin-users/authenticate failed",
+			);
 			res.status(500).json({
 				message: "Error: Unable to authenticate, please try again.",
 			});
@@ -87,11 +99,9 @@ export class AdminUsersController {
 			res.status(201).json({ message: response.message });
 		} catch (error) {
 			if (prismaErrorCode(error) === "P2002") {
-				return res
-					.status(400)
-					.json({
-						message: "Error: This username is already in use.",
-					});
+				return res.status(400).json({
+					message: "Error: This username is already in use.",
+				});
 			}
 			logger.error(
 				{ db: dbErrorSummary(error) },

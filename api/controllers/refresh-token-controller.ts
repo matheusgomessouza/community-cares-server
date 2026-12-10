@@ -68,17 +68,7 @@ export class RefreshTokenController {
 			role: payload.role,
 		});
 
-		const newPayload = await verifyRefreshToken(newRefreshToken);
-		let expiresAt: number | undefined;
-		if (
-			newPayload &&
-			"exp" in newPayload &&
-			typeof newPayload.exp === "number"
-		) {
-			expiresAt = newPayload.exp;
-		}
-
-		await repo.save(newRefreshToken, payload.sub as string, expiresAt);
+		await repo.save(newRefreshToken, payload.sub as string);
 		await repo.revoke(token);
 
 		if (cookieToken) {

@@ -390,6 +390,32 @@ describe("GET /admin-users/password-reset/validate", () => {
 		});
 	});
 
+	it("logs only the class and code of a database error", async () => {
+		hoisted.client.adminPasswordResetToken.findFirst.mockRejectedValue(
+			Object.assign(
+				new Error("Can't reach database server at db.internal:5432"),
+				{ name: "PrismaClientInitializationError", errorCode: "P1001" },
+			),
+		);
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+		const response = await request(app).get(
+			"/admin-users/password-reset/validate?token=raw-token",
+		);
+
+		expect(response.status).toBe(400);
+		expect(error).toHaveBeenCalledWith(
+			{
+				error: {
+					name: "PrismaClientInitializationError",
+					code: "P1001",
+				},
+			},
+			"[password-reset] validation failed",
+		);
+		expect(JSON.stringify(error.mock.calls)).not.toContain("db.internal");
+	});
+
 	it("returns 400 when the token is missing", async () => {
 		const response = await request(app).get(
 			"/admin-users/password-reset/validate",
@@ -626,7 +652,18 @@ describe("POST /admin-users/password-reset/request", () => {
 		hoisted.client.adminUser.findMany.mockResolvedValue([
 			{ id: 1, email: "admin@example.com" },
 		]);
-		setMailTransport(vi.fn().mockRejectedValue(new Error("smtp down")));
+		setMailTransport(
+			vi
+				.fn()
+				.mockRejectedValue(
+					Object.assign(
+						new Error(
+							"550 5.1.1 <admin@example.com>: Recipient rejected",
+						),
+						{ code: "EENVELOPE", responseCode: 550 },
+					),
+				),
+		);
 		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
 
 		const response = await request(app)
@@ -635,6 +672,17 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
-		expect(error).toHaveBeenCalled();
+		expect(error).toHaveBeenCalledWith(
+			{
+				error: { name: "Error", code: "EENVELOPE", status: 550 },
+				email: expect.any(String),
+			},
+			"[password-reset] unable to send email",
+		);
+		// The SMTP answer quoted the full address. The log keeps only the
+		// masked address.
+		expect(JSON.stringify(error.mock.calls)).not.toContain(
+			"admin@example.com",
+		);
 	});
 });

@@ -30,6 +30,18 @@ describe("access and refresh tokens that share one key", () => {
 		});
 	});
 
+	it.each(["%", "*", " "])(
+		"refuses a refresh token with %j after the signature",
+		async (suffix) => {
+			// jose 5 decodes base64url with Buffer, which skips characters
+			// outside the alphabet, so this copy verified like the original.
+			const refresh = await tokens.createRefreshToken({ sub: "admin" });
+			expect(
+				await tokens.verifyRefreshToken(refresh + suffix),
+			).toBeNull();
+		},
+	);
+
 	it("refuses an access token as a refresh token", async () => {
 		const access = await tokens.createAccessToken({ sub: "admin" });
 		expect(await tokens.verifyRefreshToken(access)).toBeNull();

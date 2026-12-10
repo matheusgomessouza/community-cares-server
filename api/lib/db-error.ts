@@ -23,6 +23,46 @@ export function prismaErrorCode(error: unknown): string | undefined {
 }
 
 /**
+ * For errors that are not only Prisma errors: also keeps a Node or SMTP
+ * error code (ECONNECTION, EAUTH) and the HTTP or SMTP status number. The
+ * message stays out, because an SMTP answer can quote the address.
+ */
+export function errorSummary(error: unknown): {
+	name?: string;
+	code?: string;
+	status?: number;
+} {
+	const summary: { name?: string; code?: string; status?: number } =
+		dbErrorSummary(error);
+
+	try {
+		const fields = error as {
+			code?: unknown;
+			status?: unknown;
+			statusCode?: unknown;
+			responseCode?: unknown;
+		};
+		if (
+			summary.code === undefined &&
+			typeof fields.code === "string" &&
+			/^E[A-Z_]{1,31}$/.test(fields.code)
+		) {
+			summary.code = fields.code;
+		}
+		const status = [
+			fields.status,
+			fields.statusCode,
+			fields.responseCode,
+		].find((value) => Number.isInteger(value));
+		if (typeof status === "number") summary.status = status;
+	} catch {
+		// The name from dbErrorSummary is enough when a getter throws.
+	}
+
+	return summary;
+}
+
+/**
  * The log gets the error class and the Prisma code only. A Prisma validation
  * message quotes the values of the query, and an admin create carries the
  * password hash.

@@ -1,7 +1,11 @@
 import * as jose from "jose";
 import { Response } from "express";
 import { envs } from "env.js";
-import { ACCESS_TOKEN_TYP, REFRESH_TOKEN_TYP } from "api/lib/token-types.js";
+import {
+	ACCESS_TOKEN_TYP,
+	REFRESH_TOKEN_TYP,
+	isCompactJws,
+} from "api/lib/token-types.js";
 
 const ACCESS_EXPIRES_IN = "15m";
 const REFRESH_EXPIRES_IN = "30d";
@@ -36,6 +40,8 @@ export async function createRefreshToken(payload: jose.JWTPayload = {}) {
 }
 
 export async function verifyRefreshToken(token: string) {
+	if (!isCompactJws(token)) return null;
+
 	try {
 		const { payload, protectedHeader } = await jose.jwtVerify(
 			token,

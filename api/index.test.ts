@@ -65,7 +65,7 @@ const hoisted = vi.hoisted(() => ({
 	pendingFindMany: vi.fn(),
 	locationsFindMany: vi.fn(),
 	txLocationsCreate: vi.fn(),
-	txPendingDelete: vi.fn(),
+	txPendingDeleteMany: vi.fn(),
 	pendingCreate: vi.fn(),
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
@@ -157,7 +157,9 @@ vi.mock("@prisma/client", () => {
 			$transaction = (fn: (tx: unknown) => unknown) =>
 				fn({
 					locations: { create: hoisted.txLocationsCreate },
-					pendingLocations: { delete: hoisted.txPendingDelete },
+					pendingLocations: {
+						deleteMany: hoisted.txPendingDeleteMany,
+					},
 				});
 		},
 	};
@@ -379,7 +381,24 @@ describe("POST /authenticate-admin", () => {
 			.send({ username: "not-a-user", password: "password" });
 
 		expect(res.status).toBe(401);
-		expect(res.body).toEqual({ message: "Error: Username must be valid." });
+		expect(res.body).toEqual({
+			message: "Error: Invalid username or password.",
+		});
+		// argon2 also runs for an unknown username, so the answer time does
+		// not tell which usernames exist.
+		expect(argon2.verify).toHaveBeenCalledWith(
+			"hashed-password",
+			"password",
+		);
+	});
+
+	it("returns 400 when the username is not a string", async () => {
+		const res = await request(app)
+			.post("/admin-users/authenticate")
+			.send({ username: { contains: "a" }, password: "secret" });
+
+		expect(res.status).toBe(400);
+		expect(hoisted.findUnique).not.toHaveBeenCalled();
 	});
 
 	it("returns 400 when username or password is not provided", async () => {
@@ -407,10 +426,14 @@ describe("POST /authenticate-admin", () => {
 			.post("/admin-users/authenticate")
 			.send({ username: "alice", password: "secret" });
 
-		// The service catches errors and returns a structured error response
-		// which the controller treats as 401
-		expect(res.status).toBe(401);
-		expect(res.body.message).toContain("Error");
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({
+			message: "Error: Unable to authenticate, please try again.",
+		});
+		expect(loggerErrorSpy).toHaveBeenCalledWith(
+			{ db: { name: "Error", code: undefined } },
+			"POST /admin-users/authenticate failed",
+		);
 	});
 });
 
@@ -456,6 +479,9 @@ describe("POST /authenticate-google", () => {
 			.send({ code: "bad-code" });
 
 		expect(res.status).toBe(500);
+		expect(res.body).toEqual({
+			message: "Failed to exchange the Google code",
+		});
 		expect(loggerErrorSpy).toHaveBeenCalledWith(
 			{ err: expect.any(Error) },
 			"Error exchanging code for token",
@@ -501,7 +527,7 @@ describe("POST /locations", () => {
 		hoisted.jwtVerify.mockRejectedValue(new Error("bad signature"));
 		const res = await request(app)
 			.post("/locations")
-			.set("Authorization", "Bearer bad-token")
+			.set("Authorization", "Bearer bad-token.e30.sig")
 			.send(newLocation);
 		expect(res.status).toBe(401);
 		expect(hoisted.locationsCreate).not.toHaveBeenCalled();
@@ -511,7 +537,7 @@ describe("POST /locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(userToken);
 		const res = await request(app)
 			.post("/locations")
-			.set("Authorization", "Bearer user-token")
+			.set("Authorization", "Bearer user-token.e30.sig")
 			.send(newLocation);
 		expect(res.status).toBe(403);
 		expect(hoisted.locationsCreate).not.toHaveBeenCalled();
@@ -522,7 +548,7 @@ describe("POST /locations", () => {
 		hoisted.locationsCreate.mockResolvedValue({});
 		const res = await request(app)
 			.post("/locations")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send({
 				...newLocation,
 				image_url:
@@ -557,7 +583,7 @@ describe("POST /admin-users", () => {
 		hoisted.jwtVerify.mockResolvedValue(userToken);
 		const res = await request(app)
 			.post("/admin-users")
-			.set("Authorization", "Bearer user-token")
+			.set("Authorization", "Bearer user-token.e30.sig")
 			.send(newAdmin);
 		expect(res.status).toBe(403);
 		expect(hoisted.adminUserCreate).not.toHaveBeenCalled();
@@ -568,7 +594,7 @@ describe("POST /admin-users", () => {
 		hoisted.adminUserCreate.mockResolvedValue({});
 		const res = await request(app)
 			.post("/admin-users")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send(newAdmin);
 		expect(res.status).toBe(201);
 		expect(res.body.payload).toBeUndefined();
@@ -587,7 +613,7 @@ describe("POST /admin-users", () => {
 		hoisted.adminUserCreate.mockRejectedValue(prismaError("P2002"));
 		const res = await request(app)
 			.post("/admin-users")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send(newAdmin);
 		expect(res.status).toBe(400);
 		expect(res.body.message).toBe(
@@ -600,7 +626,7 @@ describe("POST /admin-users", () => {
 		hoisted.adminUserCreate.mockRejectedValue(databaseDown());
 		const res = await request(app)
 			.post("/admin-users")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send(newAdmin);
 		expect(res.status).toBe(500);
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
@@ -616,7 +642,7 @@ describe("PATCH /locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(userToken);
 		const res = await request(app)
 			.patch("/locations")
-			.set("Authorization", "Bearer user-token")
+			.set("Authorization", "Bearer user-token.e30.sig")
 			.send({ field: { id: 1, type: "name", info: "New" } });
 		expect(res.status).toBe(403);
 		expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
@@ -628,7 +654,7 @@ describe("PATCH /locations", () => {
 			hoisted.jwtVerify.mockResolvedValue(adminToken);
 			const res = await request(app)
 				.patch("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send({ field: { id: 1, type, info: "x" } });
 			expect(res.status).toBe(400);
 			expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
@@ -639,7 +665,7 @@ describe("PATCH /locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
 		const res = await request(app)
 			.patch("/locations")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send({
 				field: {
 					id: 1,
@@ -655,7 +681,7 @@ describe("PATCH /locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
 		const res = await request(app)
 			.patch("/locations")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send({
 				field: {
 					id: 1,
@@ -672,7 +698,7 @@ describe("PATCH /locations", () => {
 		hoisted.locationsUpdate.mockResolvedValue({});
 		const res = await request(app)
 			.patch("/locations")
-			.set("Authorization", "Bearer admin-token")
+			.set("Authorization", "Bearer admin-token.e30.sig")
 			.send({ field: { id: 1, type: "name", info: "New" } });
 		expect(res.status).toBe(200);
 		expect(hoisted.locationsUpdate).toHaveBeenCalledWith({
@@ -693,7 +719,7 @@ describe("GET /pending-locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(userToken);
 		const res = await request(app)
 			.get("/pending-locations")
-			.set("Authorization", "Bearer user-token");
+			.set("Authorization", "Bearer user-token.e30.sig");
 		expect(res.status).toBe(403);
 		expect(hoisted.pendingFindMany).not.toHaveBeenCalled();
 	});
@@ -702,7 +728,7 @@ describe("GET /pending-locations", () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
 		const res = await request(app)
 			.get("/pending-locations")
-			.set("Authorization", "Bearer admin-token");
+			.set("Authorization", "Bearer admin-token.e30.sig");
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({
 			message: "Pending locations retrieved successfully",
@@ -725,7 +751,7 @@ describe("DELETE /pending-location/:id", () => {
 
 		const res = await request(app)
 			.delete("/pending-locations/10")
-			.set("Authorization", "Bearer expired-token");
+			.set("Authorization", "Bearer expired-token.e30.sig");
 
 		expect(res.status).toBe(401);
 		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
@@ -736,7 +762,7 @@ describe("DELETE /pending-location/:id", () => {
 
 		const res = await request(app)
 			.delete("/pending-locations/10")
-			.set("Authorization", "Bearer bad-token");
+			.set("Authorization", "Bearer bad-token.e30.sig");
 
 		expect(res.status).toBe(401);
 		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
@@ -750,7 +776,7 @@ describe("DELETE /pending-location/:id", () => {
 
 		const res = await request(app)
 			.delete("/pending-locations/10")
-			.set("Authorization", "Bearer user-token");
+			.set("Authorization", "Bearer user-token.e30.sig");
 
 		expect(res.status).toBe(403);
 		expect(hoisted.pendingDelete).not.toHaveBeenCalled();
@@ -765,7 +791,7 @@ describe("DELETE /pending-location/:id", () => {
 
 		const res = await request(app)
 			.delete("/pending-locations/10")
-			.set("Authorization", "Bearer admin-token");
+			.set("Authorization", "Bearer admin-token.e30.sig");
 
 		expect(res.status).toBe(200);
 		expect(hoisted.pendingDelete).toHaveBeenCalledWith({
@@ -790,7 +816,7 @@ describe("POST /uploads", () => {
 	it("returns 400 when the provider is missing", async () => {
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.attach("image", JPEG, "photo.jpg");
 
 		expect(res.status).toBe(400);
@@ -802,7 +828,7 @@ describe("POST /uploads", () => {
 	it("returns 400 when the file is not an image", async () => {
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.field("provider", "github")
 			.attach("image", Buffer.from("not an image"), "photo.txt");
 
@@ -815,7 +841,7 @@ describe("POST /uploads", () => {
 	it("returns 400 when the file is above 10 MB", async () => {
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.field("provider", "github")
 			.attach("image", Buffer.alloc(10 * 1024 * 1024 + 1), "photo.jpg");
 
@@ -830,7 +856,7 @@ describe("POST /uploads", () => {
 
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer expired")
+			.set("Authorization", "Bearer expired.e30.sig")
 			.field("provider", "github")
 			.attach("image", JPEG, "photo.jpg");
 
@@ -848,7 +874,7 @@ describe("POST /uploads", () => {
 
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.field("provider", "github")
 			.attach("image", WEBP, {
 				filename: "photo.webp",
@@ -917,7 +943,7 @@ describe("POST /uploads", () => {
 
 		const res = await request(app)
 			.post("/uploads")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.field("provider", "github")
 			.attach("image", JPEG, "photo.jpg");
 
@@ -935,7 +961,7 @@ describe("POST /pending-locations", () => {
 
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send({
 				name: "Place",
 				type: "park",
@@ -964,7 +990,7 @@ describe("POST /pending-locations", () => {
 	it("returns 400 when the image_url does not come from the bucket", async () => {
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send({
 				name: "Place",
 				type: "park",
@@ -988,7 +1014,7 @@ describe("POST /pending-locations", () => {
 
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send({
 				name: "Place",
 				type: "park",
@@ -1064,7 +1090,7 @@ describe("database failures", () => {
 		hoisted.pendingFindMany.mockRejectedValueOnce(databaseDown());
 		const res = await request(app)
 			.get("/pending-locations")
-			.set("Authorization", "Bearer admin-token");
+			.set("Authorization", "Bearer admin-token.e30.sig");
 		expect(res.status).toBe(500);
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
 	});
@@ -1074,7 +1100,7 @@ describe("database failures", () => {
 		hoisted.pendingCreate.mockRejectedValueOnce(databaseDown());
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send(pendingBody);
 		expect(res.status).toBe(500);
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
@@ -1085,7 +1111,7 @@ describe("database failures", () => {
 		hoisted.pendingCreate.mockResolvedValueOnce({ id: 12, name: "Place" });
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send(pendingBody);
 		expect(res.status).toBe(200);
 		expect(res.body.payload).toEqual({ id: 12, name: "Place" });
@@ -1096,7 +1122,7 @@ describe("database failures", () => {
 		hoisted.pendingCreate.mockRejectedValueOnce(prismaError("P2002"));
 		const res = await request(app)
 			.post("/pending-locations")
-			.set("Authorization", "Bearer token")
+			.set("Authorization", "Bearer token.e30.sig")
 			.send(pendingBody);
 		expect(res.status).toBe(409);
 	});
@@ -1108,60 +1134,87 @@ describe("database failures", () => {
 			hoisted.jwtVerify.mockResolvedValue(adminToken);
 		});
 
-		it("publishes the location and removes the pending row", async () => {
+		it("removes the pending row, then publishes the location", async () => {
 			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
-			hoisted.txPendingDelete.mockResolvedValueOnce({});
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 1 });
 			const res = await request(app)
 				.post("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send(approval);
 			expect(res.status).toBe(201);
 			expect(hoisted.txLocationsCreate).toHaveBeenCalledWith({
 				data: expect.objectContaining({ name: "Place" }),
 			});
-			expect(hoisted.txPendingDelete).toHaveBeenCalledWith({
+			expect(hoisted.txPendingDeleteMany).toHaveBeenCalledWith({
 				where: { id: 10 },
 			});
+			// The delete locks the pending row before the create, so a second
+			// approval of the same row waits and then finds 0 rows.
+			expect(
+				hoisted.txPendingDeleteMany.mock.invocationCallOrder[0],
+			).toBeLessThan(
+				hoisted.txLocationsCreate.mock.invocationCallOrder[0],
+			);
 			expect(hoisted.locationsCreate).not.toHaveBeenCalled();
 			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
 		});
 
-		it("answers 400 for an id that is not a positive integer", async () => {
+		it.each(["10; drop", "0x10", " 5 ", "1e3", "010", "-1", 1.5])(
+			"answers 400 for the id %j",
+			async (id) => {
+				const res = await request(app)
+					.post("/locations")
+					.set("Authorization", "Bearer admin-token.e30.sig")
+					.send({ ...approval, id });
+				expect(res.status).toBe(400);
+				expect(hoisted.txPendingDeleteMany).not.toHaveBeenCalled();
+				expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
+			},
+		);
+
+		it("accepts the id as a string of digits", async () => {
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 1 });
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
 			const res = await request(app)
 				.post("/locations")
-				.set("Authorization", "Bearer admin-token")
-				.send({ ...approval, id: "10; drop" });
-			expect(res.status).toBe(400);
-			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
+				.set("Authorization", "Bearer admin-token.e30.sig")
+				.send({ ...approval, id: "10" });
+			expect(res.status).toBe(201);
+			expect(hoisted.txPendingDeleteMany).toHaveBeenCalledWith({
+				where: { id: 10 },
+			});
 		});
 
 		it("answers 409 when the location is already published", async () => {
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 1 });
 			hoisted.txLocationsCreate.mockRejectedValueOnce(
 				prismaError("P2002"),
 			);
 			const res = await request(app)
 				.post("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send(approval);
 			expect(res.status).toBe(409);
-			expect(hoisted.txPendingDelete).not.toHaveBeenCalled();
 		});
 
-		it("answers 404 when another admin already removed the pending row", async () => {
-			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
-			hoisted.txPendingDelete.mockRejectedValueOnce(prismaError("P2025"));
+		it("answers 404 and creates nothing when another admin already approved the row", async () => {
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 0 });
 			const res = await request(app)
 				.post("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send(approval);
 			expect(res.status).toBe(404);
+			expect(res.body).toEqual({
+				message: "Error: The pending location does not exist.",
+			});
+			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
 		});
 
 		it("answers 500 when the database is down", async () => {
-			hoisted.txLocationsCreate.mockRejectedValueOnce(databaseDown());
+			hoisted.txPendingDeleteMany.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)
 				.post("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send(approval);
 			expect(res.status).toBe(500);
 			expect(JSON.stringify(res.body)).not.toContain("db.internal");
@@ -1176,7 +1229,7 @@ describe("database failures", () => {
 		it("answers 400 for a field.id that is not a positive integer", async () => {
 			const res = await request(app)
 				.patch("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send({ field: { id: "x", type: "name", info: "New" } });
 			expect(res.status).toBe(400);
 			expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
@@ -1186,7 +1239,7 @@ describe("database failures", () => {
 			hoisted.locationsUpdate.mockRejectedValueOnce(prismaError("P2025"));
 			const res = await request(app)
 				.patch("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send({ field: { id: 99, type: "name", info: "New" } });
 			expect(res.status).toBe(404);
 		});
@@ -1195,7 +1248,7 @@ describe("database failures", () => {
 			hoisted.locationsUpdate.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)
 				.patch("/locations")
-				.set("Authorization", "Bearer admin-token")
+				.set("Authorization", "Bearer admin-token.e30.sig")
 				.send({ field: { id: 1, type: "name", info: "New" } });
 			expect(res.status).toBe(500);
 		});
@@ -1210,7 +1263,7 @@ describe("database failures", () => {
 			hoisted.pendingDelete.mockResolvedValueOnce({});
 			const res = await request(app)
 				.delete("/pending-locations/10")
-				.set("Authorization", "Bearer admin-token");
+				.set("Authorization", "Bearer admin-token.e30.sig");
 			expect(res.status).toBe(200);
 			expect(hoisted.pendingDelete).toHaveBeenCalledWith({
 				where: { id: 10 },
@@ -1220,7 +1273,7 @@ describe("database failures", () => {
 		it("answers 400 for an id that is not a positive integer", async () => {
 			const res = await request(app)
 				.delete("/pending-locations/abc")
-				.set("Authorization", "Bearer admin-token");
+				.set("Authorization", "Bearer admin-token.e30.sig");
 			expect(res.status).toBe(400);
 			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
 		});
@@ -1229,7 +1282,7 @@ describe("database failures", () => {
 			hoisted.pendingDelete.mockRejectedValueOnce(prismaError("P2025"));
 			const res = await request(app)
 				.delete("/pending-locations/10")
-				.set("Authorization", "Bearer admin-token");
+				.set("Authorization", "Bearer admin-token.e30.sig");
 			expect(res.status).toBe(404);
 		});
 
@@ -1237,7 +1290,7 @@ describe("database failures", () => {
 			hoisted.pendingDelete.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)
 				.delete("/pending-locations/10")
-				.set("Authorization", "Bearer admin-token");
+				.set("Authorization", "Bearer admin-token.e30.sig");
 			expect(res.status).toBe(500);
 			expect(JSON.stringify(res.body)).not.toContain("db.internal");
 		});
@@ -1344,5 +1397,49 @@ describe("route registration", () => {
 			._router;
 		expect(router.stack.length).toBeGreaterThan(10);
 		expect(asyncHandles(router.stack)).toEqual([]);
+	});
+});
+
+describe("DELETE /pending-locations/:id with an id that is not plain digits", () => {
+	it.each(["0x10", "1e3", "%205", "010"])(
+		"answers 400 for %s",
+		async (id) => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+			const res = await request(app)
+				.delete(`/pending-locations/${id}`)
+				.set("Authorization", "Bearer admin-token.e30.sig");
+			expect(res.status).toBe(400);
+			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
+		},
+	);
+});
+
+describe("admin sign-in rate limit", () => {
+	it("blocks the 11th failed sign-in of 1 client and not the other clients", async () => {
+		const previous = process.env.NODE_ENV;
+		// The limiter skips requests in the test env.
+		process.env.NODE_ENV = "development";
+		try {
+			hoisted.findUnique.mockResolvedValue(null);
+			const signIn = (ip: string) =>
+				request(app)
+					.post("/admin-users/authenticate")
+					.set("X-Forwarded-For", ip)
+					.send({ username: "nobody", password: "wrong" });
+
+			for (let attempt = 0; attempt < 10; attempt++) {
+				expect((await signIn("203.0.113.7")).status).toBe(401);
+			}
+			const blocked = await signIn("203.0.113.7");
+			expect(blocked.status).toBe(429);
+			expect(blocked.body).toEqual({
+				message: "Too many requests. Try again later.",
+			});
+			// Without trust proxy, req.ip is the address of the Render proxy,
+			// and this client would share the bucket of the first one.
+			expect((await signIn("203.0.113.8")).status).toBe(401);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
 	});
 });

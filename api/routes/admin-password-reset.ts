@@ -1,11 +1,10 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
 
-import { createRateLimiter } from "api/lib/rate-limit.js";
+import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
 import { AdminPasswordResetController } from "../controllers/admin-password-reset-controller.js";
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-const skipInTests = () => process.env.NODE_ENV === "test";
 
 /**
  * @swagger

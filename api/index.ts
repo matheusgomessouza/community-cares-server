@@ -178,6 +178,12 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *                 type: string
  */
 export const app = express();
+
+// Render puts a proxy in front of the app. Without this setting, req.ip is
+// the proxy address and every client shares 1 rate limit. 1 hop trusts only
+// the address that the Render proxy writes. A larger number lets a client
+// choose its own address with X-Forwarded-For.
+app.set("trust proxy", 1);
 const port = 8088;
 
 const mailTransport = createNodemailerTransport();

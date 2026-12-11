@@ -30,6 +30,47 @@ describe("access and refresh tokens that share one key", () => {
 		});
 	});
 
+	it.each(["%", "*", " "])(
+		"refuses a refresh token with %j after the signature",
+		async (suffix) => {
+			// jose 5 decodes base64url with Buffer, which skips characters
+			// outside the alphabet, so this copy verified like the original.
+			const refresh = await tokens.createRefreshToken({ sub: "admin" });
+			expect(
+				await tokens.verifyRefreshToken(refresh + suffix),
+			).toBeNull();
+		},
+	);
+
+	it("refuses a refresh token with another last character that gives the same bytes", async () => {
+		const refresh = await tokens.createRefreshToken({ sub: "admin" });
+		const alphabet =
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+		// An HS256 signature is 32 bytes, so its last character carries 2
+		// unused bits. The next character of the alphabet gives the same bytes.
+		const copy =
+			refresh.slice(0, -1) +
+			alphabet[alphabet.indexOf(refresh.at(-1)!) + 1];
+
+		expect(Buffer.from(copy.split(".")[2], "base64url")).toEqual(
+			Buffer.from(refresh.split(".")[2], "base64url"),
+		);
+		expect(await tokens.verifyRefreshToken(refresh)).not.toBeNull();
+		expect(await tokens.verifyRefreshToken(copy)).toBeNull();
+	});
+
+	it("signs 2 different refresh tokens in the same second", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+		try {
+			const first = await tokens.createRefreshToken({ sub: "admin" });
+			const second = await tokens.createRefreshToken({ sub: "admin" });
+			expect(second).not.toBe(first);
+			expect(jose.decodeJwt(first).jti).toEqual(expect.any(String));
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("refuses an access token as a refresh token", async () => {
 		const access = await tokens.createAccessToken({ sub: "admin" });
 		expect(await tokens.verifyRefreshToken(access)).toBeNull();

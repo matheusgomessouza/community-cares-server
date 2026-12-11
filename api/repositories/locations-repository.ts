@@ -11,6 +11,13 @@ type LocationData = {
 	image_url?: string;
 };
 
+export class PendingLocationNotFoundError extends Error {
+	constructor() {
+		super("The pending location does not exist.");
+		this.name = "PendingLocationNotFoundError";
+	}
+}
+
 export class LocationsRepository {
 	async getAllLocations() {
 		return await prisma.locations.findMany();
@@ -24,12 +31,19 @@ export class LocationsRepository {
 	 * Approves a pending location. The new row and the removal of the pending
 	 * row commit together: before, a failed delete left the pending row, and
 	 * the next approval hit the unique key of the published location.
+	 *
+	 * The delete runs first and locks the pending row. A second approval of
+	 * the same row waits for the first one, deletes 0 rows and stops before
+	 * it creates a second location.
 	 */
 	async approvePendingLocation(pendingId: number, data: LocationData) {
 		return await prisma.$transaction(async (tx) => {
-			const location = await tx.locations.create({ data });
-			await tx.pendingLocations.delete({ where: { id: pendingId } });
-			return location;
+			const { count } = await tx.pendingLocations.deleteMany({
+				where: { id: pendingId },
+			});
+			if (count !== 1) throw new PendingLocationNotFoundError();
+
+			return await tx.locations.create({ data });
 		});
 	}
 

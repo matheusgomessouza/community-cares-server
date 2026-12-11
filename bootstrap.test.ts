@@ -99,6 +99,53 @@ describe("loadSecrets", () => {
 		);
 	});
 
+	it("keeps at most 5 unique GCP codes", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: false,
+				status: 403,
+				json: async () => ({
+					error: {
+						status: "PERMISSION_DENIED",
+						details: Array.from({ length: 1000 }, (_, index) => ({
+							reason:
+								index % 2
+									? "BILLING_DISABLED"
+									: `CODE_${"A".repeat(index % 7)}`,
+						})),
+					},
+				}),
+			})),
+		);
+
+		const error = (await loadSecrets().catch((e: Error) => e)) as Error;
+		const codes = error.message.match(/\(([^)]*)\)/)?.[1].split(", ");
+		expect(codes).toHaveLength(5);
+		expect(new Set(codes).size).toBe(5);
+		expect(codes?.[0]).toBe("PERMISSION_DENIED");
+	});
+
+	it("ignores details that are not a list", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => ({
+				ok: false,
+				status: 403,
+				json: async () => ({
+					error: {
+						status: "PERMISSION_DENIED",
+						details: { reason: "BILLING_DISABLED" },
+					},
+				}),
+			})),
+		);
+
+		await expect(loadSecrets()).rejects.toThrow(
+			/^Secret Manager returned HTTP 403 \(PERMISSION_DENIED\) for ccs-/,
+		);
+	});
+
 	it("throws when a secret is still a placeholder", async () => {
 		vi.stubGlobal(
 			"fetch",

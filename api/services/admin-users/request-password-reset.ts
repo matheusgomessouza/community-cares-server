@@ -1,4 +1,5 @@
 import { envs } from "env.js";
+import { errorSummary } from "api/lib/db-error.js";
 import { logger } from "api/lib/logger.js";
 
 import { sendPasswordResetEmail } from "api/lib/mailer.js";
@@ -59,7 +60,7 @@ export class RequestPasswordResetService {
 		} catch (error) {
 			logger.error(
 				{
-					err: error,
+					error: errorSummary(error),
 					email: maskEmail(user.email),
 				},
 				"[password-reset] unable to send email",

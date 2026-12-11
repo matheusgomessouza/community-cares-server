@@ -42,6 +42,23 @@ describe("access and refresh tokens that share one key", () => {
 		},
 	);
 
+	it("refuses a refresh token with another last character that gives the same bytes", async () => {
+		const refresh = await tokens.createRefreshToken({ sub: "admin" });
+		const alphabet =
+			"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+		// An HS256 signature is 32 bytes, so its last character carries 2
+		// unused bits. The next character of the alphabet gives the same bytes.
+		const copy =
+			refresh.slice(0, -1) +
+			alphabet[alphabet.indexOf(refresh.at(-1)!) + 1];
+
+		expect(Buffer.from(copy.split(".")[2], "base64url")).toEqual(
+			Buffer.from(refresh.split(".")[2], "base64url"),
+		);
+		expect(await tokens.verifyRefreshToken(refresh)).not.toBeNull();
+		expect(await tokens.verifyRefreshToken(copy)).toBeNull();
+	});
+
 	it("signs 2 different refresh tokens in the same second", async () => {
 		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
 		try {

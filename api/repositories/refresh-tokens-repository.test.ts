@@ -35,6 +35,32 @@ describe("RefreshTokensRepository", () => {
 		expect(await repo.isRevoked(refresh)).toBe(true);
 	});
 
+	it("gives a saved token to 1 refresh only", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("user-a");
+		await repo.save(refresh, "user-a");
+
+		const results = await Promise.all([
+			repo.consume(refresh),
+			repo.consume(refresh),
+		]);
+
+		expect(results).toEqual([true, false]);
+		expect(await repo.isRevoked(refresh)).toBe(true);
+		expect(await repo.consume("unknown")).toBe(false);
+	});
+
+	it("does not give an expired token to a refresh", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("user-a", "1h");
+		await repo.save(refresh, "user-a");
+
+		vi.setSystemTime(new Date("2026-12-10T13:00:01Z"));
+
+		expect(await repo.consume(refresh)).toBe(false);
+	});
+
 	it("does not store a token that logout sends", async () => {
 		const repo = new RefreshTokensRepository();
 		const set = vi.spyOn(Map.prototype, "set");

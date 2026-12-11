@@ -53,8 +53,7 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
-		const revoked = await repo.isRevoked(token);
-		if (revoked) {
+		if (!(await repo.consume(token))) {
 			return res.status(401).json({ message: "Refresh token revoked" });
 		}
 
@@ -69,7 +68,6 @@ export class RefreshTokenController {
 		});
 
 		await repo.save(newRefreshToken, payload.sub as string);
-		await repo.revoke(token);
 
 		if (cookieToken) {
 			setRefreshCookie(res, newRefreshToken);

@@ -1,4 +1,5 @@
 import { logger } from "api/lib/logger.js";
+import { maskEmail } from "api/lib/mask-email.js";
 
 export type PasswordResetMail = {
 	to: string;
@@ -57,7 +58,10 @@ export async function sendPasswordResetEmail(
 	}
 
 	logger.info(
-		{ to, resetUrl: resetUrl.replace(/([?#]).*$/, "$1token=[REDACTED]") },
+		{
+			to: maskEmail(to),
+			resetUrl: resetUrl.replace(/([?#]).*$/, "$1token=[REDACTED]"),
+		},
 		"[password-reset] dev link generated",
 	);
 }

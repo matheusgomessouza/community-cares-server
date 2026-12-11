@@ -108,6 +108,19 @@ vi.mock("nodemailer", () => ({
 import { AdminPasswordResetTokensRepository } from "api/repositories/admin-password-reset-tokens-repository.js";
 import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
 
+// pino-http logs a 5xx with the req and res objects, which point at each
+// other, so a plain JSON.stringify of the spy calls throws.
+function logText(calls: unknown[][]) {
+	const seen = new WeakSet<object>();
+	return JSON.stringify(calls, (_key, value: unknown) => {
+		if (typeof value === "object" && value !== null) {
+			if (seen.has(value)) return undefined;
+			seen.add(value);
+		}
+		return value;
+	});
+}
+
 let app: Express;
 
 beforeAll(async () => {
@@ -158,6 +171,13 @@ describe("mailer", () => {
 			"[password-reset] dev link generated",
 		);
 		expect(JSON.stringify(info.mock.calls)).not.toContain("abc");
+		expect(JSON.stringify(info.mock.calls)).not.toContain(
+			"admin@example.com",
+		);
+		expect(info).toHaveBeenCalledWith(
+			expect.objectContaining({ to: "a***@example.com" }),
+			"[password-reset] dev link generated",
+		);
 	});
 
 	it("throws when no transport is configured in production", async () => {
@@ -473,7 +493,10 @@ describe("/admin-users/password-reset/validate", () => {
 			"/admin-users/password-reset/validate?token=raw-token",
 		);
 
-		expect(response.status).toBe(400);
+		expect(response.status).toBe(500);
+		expect(response.body).toEqual({
+			message: "Error: Unable to check the reset link.",
+		});
 		expect(error).toHaveBeenCalledWith(
 			{
 				error: {
@@ -483,7 +506,7 @@ describe("/admin-users/password-reset/validate", () => {
 			},
 			"[password-reset] validation failed",
 		);
-		expect(JSON.stringify(error.mock.calls)).not.toContain("db.internal");
+		expect(logText(error.mock.calls)).not.toContain("db.internal");
 	});
 
 	it("returns 400 when the token is missing", async () => {
@@ -594,6 +617,40 @@ describe("POST /admin-users/password-reset/confirm", () => {
 		expect(hoisted.tx.adminUser.update).not.toHaveBeenCalled();
 	});
 
+	it("answers 400 with the link message when the token is missing", async () => {
+		const response = await request(app)
+			.post("/admin-users/password-reset/confirm")
+			.send({ password: "new-password" });
+
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			message: "Invalid or expired reset link.",
+		});
+	});
+
+	it("answers 500 and keeps the link valid when the database fails", async () => {
+		hoisted.client.adminPasswordResetToken.findFirst.mockRejectedValue(
+			Object.assign(
+				new Error("Can't reach database server at db.internal"),
+				{
+					name: "PrismaClientInitializationError",
+					errorCode: "P1001",
+				},
+			),
+		);
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+		const response = await request(app)
+			.post("/admin-users/password-reset/confirm")
+			.send({ token: "raw-token", password: "new-password" });
+
+		expect(response.status).toBe(500);
+		expect(response.body).toEqual({
+			message: "Error: Unable to update the password.",
+		});
+		expect(logText(error.mock.calls)).not.toContain("db.internal");
+	});
+
 	it("returns 400 for a short password without touching the database", async () => {
 		const response = await request(app)
 			.post("/admin-users/password-reset/confirm")
@@ -601,7 +658,7 @@ describe("POST /admin-users/password-reset/confirm", () => {
 
 		expect(response.status).toBe(400);
 		expect(response.body).toEqual({
-			message: "Error: Password must have at least 8 characters.",
+			message: "Error: The password must have 8 to 128 characters.",
 		});
 		expect(
 			hoisted.client.adminPasswordResetToken.findFirst,

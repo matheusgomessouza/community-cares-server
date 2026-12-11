@@ -208,6 +208,19 @@ function prismaError(code: string) {
 	});
 }
 
+// pino-http logs a 5xx with the req and res objects, which point at each
+// other, so a plain JSON.stringify of the spy calls throws.
+function logText(calls: unknown[][]) {
+	const seen = new WeakSet<object>();
+	return JSON.stringify(calls, (_key, value: unknown) => {
+		if (typeof value === "object" && value !== null) {
+			if (seen.has(value)) return undefined;
+			seen.add(value);
+		}
+		return value;
+	});
+}
+
 function databaseDown() {
 	return Object.assign(
 		new Error("Can't reach database server at `db.internal:5432`"),
@@ -1105,6 +1118,17 @@ describe("database failures", () => {
 			.set("Authorization", "Bearer admin-token_.e30.sig");
 		expect(res.status).toBe(500);
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
+	});
+
+	it("admin routes answer 500 and not 401 when the admin lookup fails", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.findUnique.mockRejectedValue(databaseDown());
+		const res = await request(app)
+			.get("/pending-locations")
+			.set("Authorization", "Bearer admin-token_.e30.sig");
+		expect(res.status).toBe(500);
+		expect(hoisted.pendingFindMany).not.toHaveBeenCalled();
+		expect(logText(loggerErrorSpy.mock.calls)).not.toContain("db.internal");
 	});
 
 	it("POST /pending-locations answers 500, so the site does not show a success", async () => {

@@ -4,6 +4,10 @@ import type { JWTPayload } from "jose";
 import type { Express } from "express";
 import { logger } from "api/lib/logger.js";
 import {
+	createAccessToken,
+	createRefreshToken,
+} from "api/services/auth-tokens.js";
+import {
 	expect,
 	describe,
 	it,
@@ -358,10 +362,12 @@ describe("POST /authenticate", () => {
 
 describe("POST /authenticate-admin", () => {
 	it("returns 200 with a JWT when password matches", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
 		hoisted.findUnique.mockResolvedValue({
 			id: 1,
 			username: "alice",
 			password: "hashed",
+			passwordChangedAt: changedAt,
 		});
 		argon2.verify.mockResolvedValue(true);
 
@@ -378,6 +384,13 @@ describe("POST /authenticate-admin", () => {
 		expect(hoisted.findUnique).toHaveBeenCalledWith({
 			where: { username: "alice" },
 		} as AdminUserFindUniqueArgs);
+		for (const create of [createAccessToken, createRefreshToken]) {
+			expect(vi.mocked(create)).toHaveBeenCalledWith({
+				sub: "alice",
+				role: "admin",
+				pwv: changedAt.getTime(),
+			});
+		}
 	});
 
 	it("returns 401 when password is incorrect", async () => {
@@ -1384,6 +1397,64 @@ describe("malformed cookies", () => {
 			"mock-refresh-token",
 			"user-1",
 		);
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh refuses an admin refresh token of the old password and revokes it", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({
+			sub: "admin",
+			role: "admin",
+			pwv: 0,
+		});
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			username: "admin",
+			passwordChangedAt: new Date("2026-12-11T12:00:00.900Z"),
+		});
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(401);
+		expect(res.body).toEqual({ message: "Refresh token revoked" });
+		expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
+		expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh copies the current password version to the new admin tokens", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			username: "admin",
+			passwordChangedAt: changedAt,
+		});
+		hoisted.refreshConsume.mockResolvedValueOnce(true);
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "current.e30.sig" });
+
+		expect(res.status).toBe(200);
+		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
 		hoisted.verifyRefreshToken.mockReset();
 	});
 

@@ -1,5 +1,6 @@
 import * as jose from "jose";
 import { ACCESS_TOKEN_TYP, isCompactJws } from "api/lib/token-types.js";
+import { matchesPasswordVersion } from "api/lib/password-version.js";
 import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
 
 export type AdminCheck =
@@ -47,19 +48,9 @@ export async function verifyAdminRequest(
 		typeof payload.sub === "string"
 			? await new AdminUsersRepository().findByUsername(payload.sub)
 			: null;
-	if (!admin || issuedBefore(payload.iat, admin.passwordChangedAt)) {
+	if (!admin || !matchesPasswordVersion(payload, admin)) {
 		return { ok: false, status: 401, message: "Unauthorized" };
 	}
 
 	return { ok: true };
-}
-
-/**
- * iat has whole seconds. A token from the second of the reset stays valid,
- * so a sign-in right after the reset does not get 401 for 15 min.
- */
-function issuedBefore(iat: number | undefined, changedAt: Date | null) {
-	if (!changedAt) return false;
-	if (typeof iat !== "number") return true;
-	return iat < Math.floor(changedAt.getTime() / 1000);
 }

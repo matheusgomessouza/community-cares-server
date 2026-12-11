@@ -98,6 +98,12 @@ const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const router = express.Router();
 const adminPasswordResetController = new AdminPasswordResetController();
 
+// A GET with ?token= in the browser cache kept the reset token after use.
+router.use((_req: Request, res: Response, next: express.NextFunction) => {
+	res.set("Cache-Control", "no-store");
+	next();
+});
+
 const requestLimiter = createRateLimiter({
 	windowMs: RATE_LIMIT_WINDOW_MS,
 	limit: 5,

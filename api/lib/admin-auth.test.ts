@@ -68,22 +68,46 @@ describe("verifyAdminRequest", () => {
 		expect(hoisted.findByUsername).toHaveBeenCalledWith("admin");
 	});
 
-	it("accepts a token signed after the reset or in the same second", async () => {
+	it("accepts a token with the password version of the last reset", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
 		hoisted.findByUsername.mockResolvedValue({
 			username: "admin",
-			passwordChangedAt: new Date("2026-12-11T12:00:00.900Z"),
+			passwordChangedAt: changedAt,
 		});
 		vi.useFakeTimers({ now: new Date("2026-12-11T12:00:00.950Z") });
-		const sameSecond = await sign({ sub: "admin", role: "admin" });
-		vi.setSystemTime(new Date("2026-12-11T12:00:01.000Z"));
-		const after = await sign({ sub: "admin", role: "admin" });
+		const token = await sign({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
 
-		expect(await verifyAdminRequest(`Bearer ${sameSecond}`)).toEqual({
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
 			ok: true,
 		});
-		expect(await verifyAdminRequest(`Bearer ${after}`)).toEqual({
-			ok: true,
+	});
+
+	it("returns 401 for a token signed after the reset with the old password version", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: changedAt,
 		});
+		vi.useFakeTimers({ now: new Date("2026-12-11T12:00:01.500Z") });
+		const oldVersion = await sign({ sub: "admin", role: "admin", pwv: 0 });
+		const noVersion = await sign({ sub: "admin", role: "admin" });
+		const textVersion = await sign({
+			sub: "admin",
+			role: "admin",
+			pwv: String(changedAt.getTime()),
+		});
+
+		for (const token of [oldVersion, noVersion, textVersion]) {
+			expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
+				ok: false,
+				status: 401,
+				message: "Unauthorized",
+			});
+		}
 	});
 
 	it("returns 401 for a token without iat after a password reset", async () => {

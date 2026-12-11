@@ -334,6 +334,7 @@ describe("AdminPasswordResetTokensRepository", () => {
 
 	it("updates the password and invalidates the other tokens", async () => {
 		const now = new Date("2026-11-05T12:00:00.000Z");
+		hoisted.tx.adminUser.update.mockResolvedValue({ username: "alice" });
 		hoisted.tx.adminPasswordResetToken.findFirst.mockResolvedValue({
 			id: "token-1",
 			adminUserId: 7,
@@ -349,10 +350,11 @@ describe("AdminPasswordResetTokensRepository", () => {
 			now,
 		});
 
-		expect(result).toEqual({ adminUserId: 7 });
+		expect(result).toEqual({ adminUserId: 7, username: "alice" });
 		expect(hoisted.tx.adminUser.update).toHaveBeenCalledWith({
 			where: { id: 7 },
 			data: { password: "argon2-hash", passwordChangedAt: now },
+			select: { username: true },
 		});
 		expect(
 			hoisted.tx.adminPasswordResetToken.updateMany,
@@ -536,10 +538,9 @@ describe("POST /admin-users/password-reset/confirm", () => {
 			id: "token-1",
 			adminUserId: 7,
 		});
-		hoisted.client.adminUser.findUnique.mockResolvedValue({
-			id: 7,
-			username: "alice",
-		});
+		hoisted.client.adminUser.findUnique.mockRejectedValue(
+			new Error("a second read after the commit must not happen"),
+		);
 		hoisted.tx.adminPasswordResetToken.findFirst.mockResolvedValue({
 			id: "token-1",
 			adminUserId: 7,
@@ -547,6 +548,7 @@ describe("POST /admin-users/password-reset/confirm", () => {
 		hoisted.tx.adminPasswordResetToken.updateMany
 			.mockResolvedValueOnce({ count: 1 })
 			.mockResolvedValueOnce({ count: 0 });
+		hoisted.tx.adminUser.update.mockResolvedValue({ username: "alice" });
 		const revoke = vi
 			.spyOn(RefreshTokensRepository.prototype, "revokeAllForUser")
 			.mockResolvedValue(undefined);
@@ -567,7 +569,10 @@ describe("POST /admin-users/password-reset/confirm", () => {
 				password: "new-argon2-hash",
 				passwordChangedAt: expect.any(Date),
 			},
+			select: { username: true },
 		});
+		expect(hoisted.client.adminUser.findUnique).not.toHaveBeenCalled();
+		expect(response.headers["cache-control"]).toBe("no-store");
 		expect(
 			hoisted.tx.adminPasswordResetToken.findFirst,
 		).toHaveBeenCalledWith({

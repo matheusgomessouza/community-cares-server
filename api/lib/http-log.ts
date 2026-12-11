@@ -81,6 +81,15 @@ export function httpLoggerOptions(logger: pino.Logger): Options {
 			req: (req) => {
 				req.url = redactUrl(req.url);
 				req.query = redactQuery(req.query);
+				// The serialized headers are the live headers of the request,
+				// so the change goes to a copy.
+				const referer = req.headers?.referer;
+				if (typeof referer === "string") {
+					req.headers = {
+						...req.headers,
+						referer: redactUrl(referer),
+					};
+				}
 				return req;
 			},
 		},

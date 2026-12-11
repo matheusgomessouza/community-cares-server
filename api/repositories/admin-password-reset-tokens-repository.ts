@@ -37,7 +37,7 @@ export class AdminPasswordResetTokensRepository {
 		tokenHash: string;
 		hashedPassword: string;
 		now: Date;
-	}): Promise<{ adminUserId: number } | null> {
+	}): Promise<{ adminUserId: number; username: string } | null> {
 		return await prisma.$transaction(async (transaction) => {
 			const token = await transaction.adminPasswordResetToken.findFirst({
 				where: {
@@ -57,12 +57,13 @@ export class AdminPasswordResetTokensRepository {
 
 			if (consumed.count !== 1) return null;
 
-			await transaction.adminUser.update({
+			const admin = await transaction.adminUser.update({
 				where: { id: token.adminUserId },
 				data: {
 					password: input.hashedPassword,
 					passwordChangedAt: input.now,
 				},
+				select: { username: true },
 			});
 
 			await transaction.adminPasswordResetToken.updateMany({
@@ -70,7 +71,10 @@ export class AdminPasswordResetTokensRepository {
 				data: { usedAt: input.now },
 			});
 
-			return { adminUserId: token.adminUserId };
+			return {
+				adminUserId: token.adminUserId,
+				username: admin.username,
+			};
 		});
 	}
 }

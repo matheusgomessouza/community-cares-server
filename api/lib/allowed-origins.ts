@@ -1,14 +1,28 @@
+import { logger } from "api/lib/logger.js";
+
 const LOCAL_FRONTEND = "http://localhost:3000";
 
-function originOf(value: string | undefined): string | null {
+type Warn = (name: string) => void;
+
+const warnInvalid: Warn = (name) =>
+	logger.warn({ variable: name }, "CORS ignores a value that is not a URL");
+
+function originOf(
+	name: string,
+	value: string | undefined,
+	warn: Warn,
+): string | null {
 	if (!value) return null;
 
 	try {
 		const { origin } = new URL(value);
-		return origin === "null" ? null : origin;
+		if (origin !== "null") return origin;
 	} catch {
-		return null;
+		// The warning below covers a value that is not a URL.
 	}
+
+	warn(name);
+	return null;
 }
 
 /**
@@ -19,10 +33,11 @@ function originOf(value: string | undefined): string | null {
 export function allowedOrigins(
 	frontendOrigin: string | undefined,
 	adminFrontendUrl: string | undefined,
+	warn: Warn = warnInvalid,
 ): string[] {
 	const origins = [
-		originOf(frontendOrigin),
-		originOf(adminFrontendUrl),
+		originOf("FRONTEND_ORIGIN", frontendOrigin, warn),
+		originOf("ADMIN_FRONTEND_URL", adminFrontendUrl, warn),
 	].filter((origin): origin is string => origin !== null);
 
 	return origins.length > 0 ? [...new Set(origins)] : [LOCAL_FRONTEND];

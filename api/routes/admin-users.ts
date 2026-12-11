@@ -1,9 +1,11 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
 import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
+import { noStore } from "api/lib/no-store.js";
 import { AdminUsersController } from "../controllers/admin-users-controller.js";
 
 const router = express.Router();
+router.use(noStore);
 const adminUsersController = new AdminUsersController();
 
 // Only failed sign-ins count, so an admin who signs in often is not blocked.

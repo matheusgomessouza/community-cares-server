@@ -2,7 +2,6 @@ import argon2 from "argon2";
 
 import { hashResetToken } from "api/lib/reset-token.js";
 import { AdminPasswordResetTokensRepository } from "api/repositories/admin-password-reset-tokens-repository.js";
-import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
 
 export class ResetPasswordService {
@@ -23,13 +22,9 @@ export class ResetPasswordService {
 
 		if (result === null) return false;
 
-		const user = await new AdminUsersRepository().findById(
-			result.adminUserId,
-		);
-
-		if (user) {
-			await new RefreshTokensRepository().revokeAllForUser(user.username);
-		}
+		// The username comes from the transaction. A second read after the
+		// commit could fail and leave the old sessions in the store.
+		await new RefreshTokensRepository().revokeAllForUser(result.username);
 
 		return true;
 	}

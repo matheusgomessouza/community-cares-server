@@ -1,7 +1,23 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
 import * as jose from "jose";
 
 import { verifyAdminRequest } from "./admin-auth.js";
+
+const hoisted = vi.hoisted(() => ({ findByUsername: vi.fn() }));
+
+vi.mock("api/repositories/admin-users-repository.js", () => ({
+	AdminUsersRepository: class {
+		findByUsername = hoisted.findByUsername;
+	},
+}));
 
 const secret = new TextEncoder().encode("admin-auth-test-secret");
 
@@ -21,6 +37,117 @@ async function sign(
 describe("verifyAdminRequest", () => {
 	beforeAll(() => {
 		process.env.AUTH_SECRET_KEY = "admin-auth-test-secret";
+	});
+
+	beforeEach(() => {
+		hoisted.findByUsername.mockReset();
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: null,
+		});
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("returns 401 for a token signed before the last password reset", async () => {
+		vi.useFakeTimers({ now: new Date("2026-12-11T12:00:00.200Z") });
+		const token = await sign({ sub: "admin", role: "admin" });
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: new Date("2026-12-11T12:05:00.000Z"),
+		});
+		vi.setSystemTime(new Date("2026-12-11T12:06:00.000Z"));
+
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
+			ok: false,
+			status: 401,
+			message: "Unauthorized",
+		});
+		expect(hoisted.findByUsername).toHaveBeenCalledWith("admin");
+	});
+
+	it("accepts a token with the password version of the last reset", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: changedAt,
+		});
+		vi.useFakeTimers({ now: new Date("2026-12-11T12:00:00.950Z") });
+		const token = await sign({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
+			ok: true,
+		});
+	});
+
+	it("returns 401 for a token signed after the reset with the old password version", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: changedAt,
+		});
+		vi.useFakeTimers({ now: new Date("2026-12-11T12:00:01.500Z") });
+		const oldVersion = await sign({ sub: "admin", role: "admin", pwv: 0 });
+		const noVersion = await sign({ sub: "admin", role: "admin" });
+		const textVersion = await sign({
+			sub: "admin",
+			role: "admin",
+			pwv: String(changedAt.getTime()),
+		});
+
+		for (const token of [oldVersion, noVersion, textVersion]) {
+			expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
+				ok: false,
+				status: 401,
+				message: "Unauthorized",
+			});
+		}
+	});
+
+	it("returns 401 for a token without iat after a password reset", async () => {
+		hoisted.findByUsername.mockResolvedValue({
+			username: "admin",
+			passwordChangedAt: new Date("2026-12-01T00:00:00.000Z"),
+		});
+		const token = await new jose.SignJWT({ sub: "admin", role: "admin" })
+			.setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+			.setExpirationTime("15m")
+			.sign(secret);
+
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
+			ok: false,
+			status: 401,
+		});
+	});
+
+	it("returns 401 for the token of an admin that no longer exists", async () => {
+		hoisted.findByUsername.mockResolvedValue(null);
+		const token = await sign({ sub: "admin", role: "admin" });
+
+		expect(await verifyAdminRequest(`Bearer ${token}`)).toMatchObject({
+			ok: false,
+			status: 401,
+		});
+	});
+
+	it("reads the database only for a valid admin token", async () => {
+		const user = await sign({ sub: "github:1", provider: "github" });
+		const forged = await sign(
+			{ sub: "admin", role: "admin" },
+			"15m",
+			new TextEncoder().encode("other"),
+		);
+
+		await verifyAdminRequest(`Bearer ${user}`);
+		await verifyAdminRequest(`Bearer ${forged}`);
+
+		expect(hoisted.findByUsername).not.toHaveBeenCalled();
 	});
 
 	it("accepts an admin token", async () => {

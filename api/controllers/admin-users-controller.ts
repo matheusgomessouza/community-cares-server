@@ -8,6 +8,7 @@ import {
 } from "api/services/auth-tokens.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
+import { passwordVersion } from "api/lib/password-version.js";
 import { logger } from "api/lib/logger.js";
 import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
@@ -31,12 +32,12 @@ export class AdminUsersController {
 			new AdminUsersAuthenticateService();
 
 		try {
-			const valid = await adminUsersAuthenticateService.authenticate(
+			const admin = await adminUsersAuthenticateService.authenticate(
 				username,
 				password,
 			);
 
-			if (!valid) {
+			if (!admin) {
 				return res
 					.status(401)
 					.json({ message: "Error: Invalid username or password." });
@@ -44,10 +45,12 @@ export class AdminUsersController {
 				const accessToken = await createAccessToken({
 					sub: username,
 					role: "admin",
+					pwv: passwordVersion(admin),
 				});
 				const refreshToken = await createRefreshToken({
 					sub: username,
 					role: "admin",
+					pwv: passwordVersion(admin),
 				});
 
 				const repo = new RefreshTokensRepository();

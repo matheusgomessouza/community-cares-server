@@ -1,19 +1,12 @@
 import { envs } from "env.js";
 import { errorSummary } from "api/lib/db-error.js";
 import { logger } from "api/lib/logger.js";
+import { maskEmail } from "api/lib/mask-email.js";
 
 import { sendPasswordResetEmail } from "api/lib/mailer.js";
 import { generateResetToken } from "api/lib/reset-token.js";
 import { AdminPasswordResetTokensRepository } from "api/repositories/admin-password-reset-tokens-repository.js";
 import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
-
-function maskEmail(email: string) {
-	const [localPart, domain] = email.split("@");
-
-	if (!domain) return "***";
-
-	return `${localPart.slice(0, 1)}***@${domain}`;
-}
 
 export class RequestPasswordResetService {
 	async request(email: string): Promise<void> {

@@ -8,6 +8,11 @@ import {
 	clearRefreshCookie,
 } from "api/services/auth-tokens.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
+import {
+	matchesPasswordVersion,
+	passwordVersion,
+} from "api/lib/password-version.js";
 
 function getCookies(req: Request) {
 	if (req.cookies) return req.cookies;
@@ -53,6 +58,26 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
+		// The reset revokes the stored refresh tokens only after its commit. A
+		// client that refreshed in a loop got new tokens in that gap and kept
+		// admin access for 15 min.
+		let passwordClaim: { pwv?: number } = {};
+		if (payload.role === "admin") {
+			const admin =
+				typeof payload.sub === "string"
+					? await new AdminUsersRepository().findByUsername(
+							payload.sub,
+						)
+					: null;
+			if (!admin || !matchesPasswordVersion(payload, admin)) {
+				await repo.revoke(token);
+				return res
+					.status(401)
+					.json({ message: "Refresh token revoked" });
+			}
+			passwordClaim = { pwv: passwordVersion(admin) };
+		}
+
 		if (!(await repo.consume(token))) {
 			return res.status(401).json({ message: "Refresh token revoked" });
 		}
@@ -60,11 +85,13 @@ export class RefreshTokenController {
 		const accessToken = await createAccessToken({
 			sub: payload.sub,
 			role: payload.role,
+			...passwordClaim,
 		});
 
 		const newRefreshToken = await createRefreshToken({
 			sub: payload.sub,
 			role: payload.role,
+			...passwordClaim,
 		});
 
 		await repo.save(newRefreshToken, payload.sub as string);

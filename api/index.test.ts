@@ -4,6 +4,10 @@ import type { JWTPayload } from "jose";
 import type { Express } from "express";
 import { logger } from "api/lib/logger.js";
 import {
+	createAccessToken,
+	createRefreshToken,
+} from "api/services/auth-tokens.js";
+import {
 	expect,
 	describe,
 	it,
@@ -208,6 +212,19 @@ function prismaError(code: string) {
 	});
 }
 
+// pino-http logs a 5xx with the req and res objects, which point at each
+// other, so a plain JSON.stringify of the spy calls throws.
+function logText(calls: unknown[][]) {
+	const seen = new WeakSet<object>();
+	return JSON.stringify(calls, (_key, value: unknown) => {
+		if (typeof value === "object" && value !== null) {
+			if (seen.has(value)) return undefined;
+			seen.add(value);
+		}
+		return value;
+	});
+}
+
 function databaseDown() {
 	return Object.assign(
 		new Error("Can't reach database server at `db.internal:5432`"),
@@ -264,6 +281,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// verifyAdminRequest reads the admin of the token. Other usernames are
+	// not in the database, so POST /admin-users can create them.
+	hoisted.findUnique.mockImplementation(
+		async (query: { where?: { username?: string } }) =>
+			query?.where?.username === "admin"
+				? { id: 1, username: "admin", passwordChangedAt: null }
+				: null,
+	);
 	process.env.AUTH_SECRET_KEY = "test-secret";
 	loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
 });
@@ -304,6 +329,7 @@ describe("POST /authenticate", () => {
 			.send({ code: "valid-code", env: "dev" });
 
 		expect(res.status).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(res.body).toEqual({
 			access_token: "mock-access-token",
 			refresh_token: "mock-refresh-token",
@@ -337,10 +363,12 @@ describe("POST /authenticate", () => {
 
 describe("POST /authenticate-admin", () => {
 	it("returns 200 with a JWT when password matches", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
 		hoisted.findUnique.mockResolvedValue({
 			id: 1,
 			username: "alice",
 			password: "hashed",
+			passwordChangedAt: changedAt,
 		});
 		argon2.verify.mockResolvedValue(true);
 
@@ -357,6 +385,14 @@ describe("POST /authenticate-admin", () => {
 		expect(hoisted.findUnique).toHaveBeenCalledWith({
 			where: { username: "alice" },
 		} as AdminUserFindUniqueArgs);
+		expect(res.headers["cache-control"]).toBe("no-store");
+		for (const create of [createAccessToken, createRefreshToken]) {
+			expect(vi.mocked(create)).toHaveBeenCalledWith({
+				sub: "alice",
+				role: "admin",
+				pwv: changedAt.getTime(),
+			});
+		}
 	});
 
 	it("returns 401 when password is incorrect", async () => {
@@ -1099,6 +1135,17 @@ describe("database failures", () => {
 		expect(JSON.stringify(res.body)).not.toContain("db.internal");
 	});
 
+	it("admin routes answer 500 and not 401 when the admin lookup fails", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.findUnique.mockRejectedValue(databaseDown());
+		const res = await request(app)
+			.get("/pending-locations")
+			.set("Authorization", "Bearer admin-token_.e30.sig");
+		expect(res.status).toBe(500);
+		expect(hoisted.pendingFindMany).not.toHaveBeenCalled();
+		expect(logText(loggerErrorSpy.mock.calls)).not.toContain("db.internal");
+	});
+
 	it("POST /pending-locations answers 500, so the site does not show a success", async () => {
 		hoisted.validateGithubToken.mockResolvedValue(200);
 		hoisted.pendingCreate.mockRejectedValueOnce(databaseDown());
@@ -1352,6 +1399,65 @@ describe("malformed cookies", () => {
 			"mock-refresh-token",
 			"user-1",
 		);
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh refuses an admin refresh token of the old password and revokes it", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({
+			sub: "admin",
+			role: "admin",
+			pwv: 0,
+		});
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			username: "admin",
+			passwordChangedAt: new Date("2026-12-11T12:00:00.900Z"),
+		});
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(401);
+		expect(res.body).toEqual({ message: "Refresh token revoked" });
+		expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
+		expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh copies the current password version to the new admin tokens", async () => {
+		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			username: "admin",
+			passwordChangedAt: changedAt,
+		});
+		hoisted.refreshConsume.mockResolvedValueOnce(true);
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "current.e30.sig" });
+
+		expect(res.status).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
+		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith({
+			sub: "admin",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
 		hoisted.verifyRefreshToken.mockReset();
 	});
 

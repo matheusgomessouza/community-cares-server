@@ -1,8 +1,10 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
+import { noStore } from "api/lib/no-store.js";
 import { RefreshTokenController } from "../controllers/refresh-token-controller.js";
 
 const router = express.Router();
+router.use(noStore);
 const refreshTokenController = new RefreshTokenController();
 
 /**

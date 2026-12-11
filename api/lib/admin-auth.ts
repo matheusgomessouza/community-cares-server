@@ -1,5 +1,7 @@
 import * as jose from "jose";
 import { ACCESS_TOKEN_TYP, isCompactJws } from "api/lib/token-types.js";
+import { matchesPasswordVersion } from "api/lib/password-version.js";
+import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
 
 export type AdminCheck =
 	| { ok: true }
@@ -38,6 +40,16 @@ export async function verifyAdminRequest(
 
 	if (payload.role !== "admin") {
 		return { ok: false, status: 403, message: "Forbidden" };
+	}
+
+	// The access token has no revocation list, so before this check a token
+	// of the old password worked for up to 15 min after a password reset.
+	const admin =
+		typeof payload.sub === "string"
+			? await new AdminUsersRepository().findByUsername(payload.sub)
+			: null;
+	if (!admin || !matchesPasswordVersion(payload, admin)) {
+		return { ok: false, status: 401, message: "Unauthorized" };
 	}
 
 	return { ok: true };

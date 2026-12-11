@@ -108,6 +108,19 @@ vi.mock("nodemailer", () => ({
 import { AdminPasswordResetTokensRepository } from "api/repositories/admin-password-reset-tokens-repository.js";
 import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
 
+// pino-http logs a 5xx with the req and res objects, which point at each
+// other, so a plain JSON.stringify of the spy calls throws.
+function logText(calls: unknown[][]) {
+	const seen = new WeakSet<object>();
+	return JSON.stringify(calls, (_key, value: unknown) => {
+		if (typeof value === "object" && value !== null) {
+			if (seen.has(value)) return undefined;
+			seen.add(value);
+		}
+		return value;
+	});
+}
+
 let app: Express;
 
 beforeAll(async () => {
@@ -158,6 +171,13 @@ describe("mailer", () => {
 			"[password-reset] dev link generated",
 		);
 		expect(JSON.stringify(info.mock.calls)).not.toContain("abc");
+		expect(JSON.stringify(info.mock.calls)).not.toContain(
+			"admin@example.com",
+		);
+		expect(info).toHaveBeenCalledWith(
+			expect.objectContaining({ to: "a***@example.com" }),
+			"[password-reset] dev link generated",
+		);
 	});
 
 	it("throws when no transport is configured in production", async () => {
@@ -314,6 +334,7 @@ describe("AdminPasswordResetTokensRepository", () => {
 
 	it("updates the password and invalidates the other tokens", async () => {
 		const now = new Date("2026-11-05T12:00:00.000Z");
+		hoisted.tx.adminUser.update.mockResolvedValue({ username: "alice" });
 		hoisted.tx.adminPasswordResetToken.findFirst.mockResolvedValue({
 			id: "token-1",
 			adminUserId: 7,
@@ -329,10 +350,11 @@ describe("AdminPasswordResetTokensRepository", () => {
 			now,
 		});
 
-		expect(result).toEqual({ adminUserId: 7 });
+		expect(result).toEqual({ adminUserId: 7, username: "alice" });
 		expect(hoisted.tx.adminUser.update).toHaveBeenCalledWith({
 			where: { id: 7 },
 			data: { password: "argon2-hash", passwordChangedAt: now },
+			select: { username: true },
 		});
 		expect(
 			hoisted.tx.adminPasswordResetToken.updateMany,
@@ -473,7 +495,10 @@ describe("/admin-users/password-reset/validate", () => {
 			"/admin-users/password-reset/validate?token=raw-token",
 		);
 
-		expect(response.status).toBe(400);
+		expect(response.status).toBe(500);
+		expect(response.body).toEqual({
+			message: "Error: Unable to check the reset link.",
+		});
 		expect(error).toHaveBeenCalledWith(
 			{
 				error: {
@@ -483,7 +508,7 @@ describe("/admin-users/password-reset/validate", () => {
 			},
 			"[password-reset] validation failed",
 		);
-		expect(JSON.stringify(error.mock.calls)).not.toContain("db.internal");
+		expect(logText(error.mock.calls)).not.toContain("db.internal");
 	});
 
 	it("returns 400 when the token is missing", async () => {
@@ -513,10 +538,9 @@ describe("POST /admin-users/password-reset/confirm", () => {
 			id: "token-1",
 			adminUserId: 7,
 		});
-		hoisted.client.adminUser.findUnique.mockResolvedValue({
-			id: 7,
-			username: "alice",
-		});
+		hoisted.client.adminUser.findUnique.mockRejectedValue(
+			new Error("a second read after the commit must not happen"),
+		);
 		hoisted.tx.adminPasswordResetToken.findFirst.mockResolvedValue({
 			id: "token-1",
 			adminUserId: 7,
@@ -524,6 +548,7 @@ describe("POST /admin-users/password-reset/confirm", () => {
 		hoisted.tx.adminPasswordResetToken.updateMany
 			.mockResolvedValueOnce({ count: 1 })
 			.mockResolvedValueOnce({ count: 0 });
+		hoisted.tx.adminUser.update.mockResolvedValue({ username: "alice" });
 		const revoke = vi
 			.spyOn(RefreshTokensRepository.prototype, "revokeAllForUser")
 			.mockResolvedValue(undefined);
@@ -544,7 +569,10 @@ describe("POST /admin-users/password-reset/confirm", () => {
 				password: "new-argon2-hash",
 				passwordChangedAt: expect.any(Date),
 			},
+			select: { username: true },
 		});
+		expect(hoisted.client.adminUser.findUnique).not.toHaveBeenCalled();
+		expect(response.headers["cache-control"]).toBe("no-store");
 		expect(
 			hoisted.tx.adminPasswordResetToken.findFirst,
 		).toHaveBeenCalledWith({
@@ -594,6 +622,40 @@ describe("POST /admin-users/password-reset/confirm", () => {
 		expect(hoisted.tx.adminUser.update).not.toHaveBeenCalled();
 	});
 
+	it("answers 400 with the link message when the token is missing", async () => {
+		const response = await request(app)
+			.post("/admin-users/password-reset/confirm")
+			.send({ password: "new-password" });
+
+		expect(response.status).toBe(400);
+		expect(response.body).toEqual({
+			message: "Invalid or expired reset link.",
+		});
+	});
+
+	it("answers 500 and keeps the link valid when the database fails", async () => {
+		hoisted.client.adminPasswordResetToken.findFirst.mockRejectedValue(
+			Object.assign(
+				new Error("Can't reach database server at db.internal"),
+				{
+					name: "PrismaClientInitializationError",
+					errorCode: "P1001",
+				},
+			),
+		);
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+
+		const response = await request(app)
+			.post("/admin-users/password-reset/confirm")
+			.send({ token: "raw-token", password: "new-password" });
+
+		expect(response.status).toBe(500);
+		expect(response.body).toEqual({
+			message: "Error: Unable to update the password.",
+		});
+		expect(logText(error.mock.calls)).not.toContain("db.internal");
+	});
+
 	it("returns 400 for a short password without touching the database", async () => {
 		const response = await request(app)
 			.post("/admin-users/password-reset/confirm")
@@ -601,7 +663,7 @@ describe("POST /admin-users/password-reset/confirm", () => {
 
 		expect(response.status).toBe(400);
 		expect(response.body).toEqual({
-			message: "Error: Password must have at least 8 characters.",
+			message: "Error: The password must have 8 to 128 characters.",
 		});
 		expect(
 			hoisted.client.adminPasswordResetToken.findFirst,
@@ -628,6 +690,28 @@ describe("POST /admin-users/password-reset/request", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("answers 202 before the database lookup ends", async () => {
+		let finishLookup: (rows: unknown[]) => void = () => {};
+		hoisted.client.adminUser.findMany.mockReturnValue(
+			new Promise((resolve) => {
+				finishLookup = resolve;
+			}),
+		);
+		const send = vi.fn().mockResolvedValue(undefined);
+		setMailTransport(send);
+
+		const response = await request(app)
+			.post("/admin-users/password-reset/request")
+			.send({ email: "admin@example.com" });
+
+		expect(response.status).toBe(202);
+		expect(response.body).toEqual({ message: genericMessage });
+		expect(send).not.toHaveBeenCalled();
+
+		finishLookup([{ id: 1, email: "admin@example.com" }]);
+		await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+	});
+
 	it("returns 202 and sends a link for an existing email", async () => {
 		hoisted.client.adminUser.findMany.mockResolvedValue([
 			{ id: 1, email: "admin@example.com" },
@@ -641,7 +725,7 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
-		expect(send).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
 		expect(hoisted.client.adminUser.findMany).toHaveBeenCalledWith({
 			where: {
 				email: { equals: "admin@example.com", mode: "insensitive" },
@@ -683,6 +767,10 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
+		await vi.waitFor(() =>
+			expect(hoisted.client.adminUser.findMany).toHaveBeenCalled(),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(send).not.toHaveBeenCalled();
 		expect(
 			hoisted.client.adminPasswordResetToken.create,
@@ -703,11 +791,11 @@ describe("POST /admin-users/password-reset/request", () => {
 			.send({ email: "admin@example.com" });
 
 		expect(response.status).toBe(202);
+		await vi.waitFor(() => expect(warn).toHaveBeenCalled());
 		expect(send).not.toHaveBeenCalled();
 		expect(
 			hoisted.client.adminPasswordResetToken.create,
 		).not.toHaveBeenCalled();
-		expect(warn).toHaveBeenCalled();
 	});
 
 	it("returns 400 for an invalid email", async () => {
@@ -743,6 +831,7 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
+		await vi.waitFor(() => expect(error).toHaveBeenCalled());
 		expect(error).toHaveBeenCalledWith(
 			{
 				error: { name: "Error", code: "EENVELOPE", status: 550 },

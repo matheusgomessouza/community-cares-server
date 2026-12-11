@@ -29,6 +29,11 @@ export class AdminPasswordResetController {
 				.json({ message: "Error: A valid email is required." });
 		}
 
+		// The answer goes out before the lookup. Before, a known e-mail also
+		// waited for the token writes and the mail, so the answer time told
+		// if an admin had that e-mail.
+		res.status(202).json({ message: GENERIC_MESSAGE });
+
 		try {
 			await new RequestPasswordResetService().request(parsed.data.email);
 		} catch (error) {
@@ -37,8 +42,6 @@ export class AdminPasswordResetController {
 				"[password-reset] request failed",
 			);
 		}
-
-		return res.status(202).json({ message: GENERIC_MESSAGE });
 	}
 
 	async validate(req: Request, res: Response) {
@@ -68,9 +71,11 @@ export class AdminPasswordResetController {
 				"[password-reset] validation failed",
 			);
 
+			// A 400 told the admin page that the link was bad, and the page
+			// dropped the token during a database outage.
 			return res
-				.status(400)
-				.json({ message: "Invalid or expired reset link." });
+				.status(500)
+				.json({ message: "Error: Unable to check the reset link." });
 		}
 	}
 
@@ -78,8 +83,13 @@ export class AdminPasswordResetController {
 		const parsed = confirmSchema.safeParse(req.body);
 
 		if (!parsed.success) {
+			const tokenIssue = parsed.error.issues.some(
+				(issue) => issue.path[0] === "token",
+			);
 			return res.status(400).json({
-				message: "Error: Password must have at least 8 characters.",
+				message: tokenIssue
+					? "Invalid or expired reset link."
+					: "Error: The password must have 8 to 128 characters.",
 			});
 		}
 
@@ -105,8 +115,8 @@ export class AdminPasswordResetController {
 			);
 
 			return res
-				.status(400)
-				.json({ message: "Invalid or expired reset link." });
+				.status(500)
+				.json({ message: "Error: Unable to update the password." });
 		}
 	}
 }

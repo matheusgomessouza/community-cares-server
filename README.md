@@ -69,6 +69,7 @@ Variáveis / Variables:
 Transporte de e-mail / Mail transport:
 - The SMTP transport is Nodemailer and it lives in `api/lib/nodemailer-transport.ts`.
 - Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `SMTP_FROM` to send real email.
+- In production, `bootstrap.ts` reads `SMTP_PASS` from the GCP secret `ccs-SMTP_PASS` when `SMTP_USER` is set. Keep the other `SMTP_*` variables on Render. Create the secret before you set `SMTP_USER`, or the boot stops.
 - `SMTP_PORT` defaults to `587`. `SMTP_SECURE` defaults to `true` only when the port is `465`.
 - Without `SMTP_HOST`, development writes the reset link to the server console. Production refuses to start without `SMTP_HOST` and `SMTP_FROM`.
 - The raw token is never stored. The database stores only its SHA-256 hash.

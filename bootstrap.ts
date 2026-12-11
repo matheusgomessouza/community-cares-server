@@ -17,6 +17,14 @@ const SECRET_NAMES = [
 	"AWS_SECRET_ACCESS_KEY",
 ] as const;
 
+/**
+ * Secrets that only a feature turned on by a plain Render variable needs.
+ * The boot reads one only when its trigger is set, because GCP can answer 403
+ * instead of 404 for a secret that does not exist, and that would stop a boot
+ * that never needed the secret.
+ */
+const FEATURE_SECRETS = [{ name: "SMTP_PASS", trigger: "SMTP_USER" }] as const;
+
 function buildAuth(): GoogleAuth {
 	const inline = process.env.GCP_SA_KEY;
 
@@ -116,8 +124,15 @@ export async function loadSecrets(): Promise<void> {
 		throw new Error("Could not obtain a Google Cloud access token");
 	}
 
+	const names: string[] = [
+		...SECRET_NAMES,
+		...FEATURE_SECRETS.filter(({ trigger }) => process.env[trigger]).map(
+			({ name }) => name,
+		),
+	];
+
 	const entries = await Promise.all(
-		SECRET_NAMES.map(
+		names.map(
 			async (name) => [name, await readSecret(name, token)] as const,
 		),
 	);

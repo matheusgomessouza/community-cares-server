@@ -154,4 +154,51 @@ describe("loadSecrets", () => {
 
 		await expect(loadSecrets()).rejects.toThrow("placeholder");
 	});
+
+	it("does not read ccs-SMTP_PASS when SMTP_USER is not set", async () => {
+		delete process.env.SMTP_USER;
+		delete process.env.SMTP_PASS;
+		const fetchMock = vi.fn(async (url: string) =>
+			url.includes("ccs-SMTP_PASS")
+				? { ok: false, status: 403 }
+				: secretResponse("value-from-gcp"),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await loadSecrets();
+
+		expect(fetchMock).toHaveBeenCalledTimes(8);
+		expect(process.env.SMTP_PASS).toBeUndefined();
+	});
+
+	it("reads ccs-SMTP_PASS when SMTP_USER is set", async () => {
+		process.env.SMTP_USER = "resend";
+		const fetchMock = vi.fn(async (url: string) =>
+			secretResponse(
+				url.includes("ccs-SMTP_PASS") ? "smtp-key" : "value",
+			),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await loadSecrets();
+
+		expect(fetchMock).toHaveBeenCalledTimes(9);
+		expect(process.env.SMTP_PASS).toBe("smtp-key");
+	});
+
+	it("stops the boot when SMTP_USER is set and ccs-SMTP_PASS cannot be read", async () => {
+		process.env.SMTP_USER = "resend";
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) =>
+				url.includes("ccs-SMTP_PASS")
+					? { ok: false, status: 404 }
+					: secretResponse("value"),
+			),
+		);
+
+		await expect(loadSecrets()).rejects.toThrow(
+			"HTTP 404 for ccs-SMTP_PASS",
+		);
+	});
 });

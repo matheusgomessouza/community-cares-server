@@ -258,6 +258,7 @@ describe("nodemailer transport", () => {
 			host: "smtp.example.com",
 			port: 587,
 			secure: false,
+			requireTLS: true,
 			auth: { user: "user", pass: "pass" },
 		});
 		expect(sendMail).toHaveBeenCalledWith({
@@ -280,6 +281,7 @@ describe("nodemailer transport", () => {
 			host: "smtp.example.com",
 			port: 465,
 			secure: true,
+			requireTLS: false,
 			auth: undefined,
 		});
 	});

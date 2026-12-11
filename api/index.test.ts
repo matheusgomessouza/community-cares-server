@@ -99,6 +99,7 @@ vi.mock("env.js", () => ({
 		GOOGLE_REDIRECT_URI: "http://localhost:3000",
 		GOOGLE_SECRET: "test-google-secret",
 		FRONTEND_ORIGIN: "http://localhost:3000",
+		ADMIN_FRONTEND_URL: "http://localhost:3001",
 		AWS_REGION: "sa-east-1",
 		AWS_ACCESS_KEY_ID: "test-key-id",
 		AWS_SECRET_ACCESS_KEY: "test-secret",
@@ -295,6 +296,43 @@ beforeEach(() => {
 
 afterEach(() => {
 	loggerErrorSpy.mockRestore();
+});
+
+describe("CORS", () => {
+	it("allows the preflight of the public site with credentials", async () => {
+		const res = await request(app)
+			.options("/auth/refresh")
+			.set("Origin", "http://localhost:3000")
+			.set("Access-Control-Request-Method", "POST");
+
+		expect(res.headers["access-control-allow-origin"]).toBe(
+			"http://localhost:3000",
+		);
+		expect(res.headers["access-control-allow-credentials"]).toBe("true");
+	});
+
+	it("allows the preflight of the admin without credentials", async () => {
+		const res = await request(app)
+			.options("/admin-users/authenticate")
+			.set("Origin", "http://localhost:3001")
+			.set("Access-Control-Request-Method", "POST")
+			.set("Access-Control-Request-Headers", "content-type");
+
+		expect(res.headers["access-control-allow-origin"]).toBe(
+			"http://localhost:3001",
+		);
+		expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
+	});
+
+	it("gives no allow header to another origin and keeps Vary", async () => {
+		const res = await request(app)
+			.options("/admin-users/authenticate")
+			.set("Origin", "https://evil.example")
+			.set("Access-Control-Request-Method", "POST");
+
+		expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+		expect(res.headers.vary).toContain("Origin");
+	});
 });
 
 describe("Health Check", () => {

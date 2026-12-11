@@ -52,7 +52,9 @@ export function createNodemailerTransport(
 	}
 
 	const port = config.port ?? 587;
-	const secure = config.secure ?? port === 465;
+	// 2465 is the implicit TLS port of Resend. Render free web services
+	// cannot open 465 or 587, so production uses 2465.
+	const secure = config.secure ?? (port === 465 || port === 2465);
 	const auth =
 		config.user && config.pass
 			? { user: config.user, pass: config.pass }
@@ -62,6 +64,9 @@ export function createNodemailerTransport(
 		host: config.host,
 		port,
 		secure,
+		// Without this, nodemailer sends the password in plain text when the
+		// server does not offer STARTTLS.
+		requireTLS: !secure && auth !== undefined,
 		auth,
 	});
 

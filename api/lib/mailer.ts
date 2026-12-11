@@ -57,7 +57,7 @@ export async function sendPasswordResetEmail(
 	}
 
 	logger.info(
-		{ to, resetUrl: resetUrl.replace(/\?.*$/, "?token=[REDACTED]") },
+		{ to, resetUrl: resetUrl.replace(/([?#]).*$/, "$1token=[REDACTED]") },
 		"[password-reset] dev link generated",
 	);
 }

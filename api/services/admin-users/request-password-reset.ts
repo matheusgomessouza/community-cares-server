@@ -53,7 +53,9 @@ export class RequestPasswordResetService {
 		});
 
 		const baseUrl = envs.ADMIN_FRONTEND_URL.replace(/\/$/, "");
-		const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(raw)}`;
+		// The browser does not send the part after "#", so the token stays out
+		// of the request log of the admin host and of its referrer.
+		const resetUrl = `${baseUrl}/reset-password#token=${encodeURIComponent(raw)}`;
 
 		try {
 			await sendPasswordResetEmail(user.email, resetUrl, ttlMinutes);

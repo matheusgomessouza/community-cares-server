@@ -64,6 +64,9 @@ export function createNodemailerTransport(
 		host: config.host,
 		port,
 		secure,
+		// Without this, nodemailer sends the password in plain text when the
+		// server does not offer STARTTLS.
+		requireTLS: !secure && auth !== undefined,
 		auth,
 	});
 

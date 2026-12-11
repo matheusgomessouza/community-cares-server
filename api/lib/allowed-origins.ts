@@ -1,6 +1,6 @@
-import { logger } from "api/lib/logger.js";
+import type { CorsOptionsDelegate, CorsRequest } from "cors";
 
-const LOCAL_FRONTEND = "http://localhost:3000";
+import { logger } from "api/lib/logger.js";
 
 type Warn = (name: string) => void;
 
@@ -26,19 +26,30 @@ function originOf(
 }
 
 /**
- * The public site and the admin both call the API from the browser with
- * credentials. The cors package matches each entry exactly, so a trailing
- * slash or a path in a variable would block every request from that site.
+ * The public site and the admin both call the API from the browser. The cors
+ * package matches each entry exactly, so the list keeps only the origin of
+ * each variable, without a trailing slash or a path.
+ *
+ * Only the site gets credentials. Its refresh cookie uses SameSite=None, so
+ * any origin with credentials can read /auth/refresh. The admin keeps its
+ * token in its own httpOnly cookie and sends no credentials to the API.
  */
-export function allowedOrigins(
+export function corsOptions(
 	frontendOrigin: string | undefined,
 	adminFrontendUrl: string | undefined,
 	warn: Warn = warnInvalid,
-): string[] {
-	const origins = [
-		originOf("FRONTEND_ORIGIN", frontendOrigin, warn),
-		originOf("ADMIN_FRONTEND_URL", adminFrontendUrl, warn),
-	].filter((origin): origin is string => origin !== null);
+): CorsOptionsDelegate<CorsRequest> {
+	const site = originOf("FRONTEND_ORIGIN", frontendOrigin, warn);
+	const admin = originOf("ADMIN_FRONTEND_URL", adminFrontendUrl, warn);
+	// A list, also when it is empty, keeps Vary: Origin on every answer.
+	const allowed = [
+		...new Set([site, admin].filter((origin) => origin !== null)),
+	] as string[];
 
-	return origins.length > 0 ? [...new Set(origins)] : [LOCAL_FRONTEND];
+	return (req, callback) => {
+		callback(null, {
+			origin: allowed,
+			credentials: site !== null && req.headers.origin === site,
+		});
+	};
 }

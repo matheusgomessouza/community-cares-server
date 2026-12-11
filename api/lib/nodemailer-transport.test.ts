@@ -32,6 +32,25 @@ describe("createNodemailerTransport", () => {
 		);
 	});
 
+	it.each([
+		[587, true, true],
+		[587, false, false],
+		[2465, true, false],
+	])(
+		"on port %i with a login %s sets requireTLS to %s",
+		(port, withLogin, requireTLS) => {
+			createNodemailerTransport(
+				withLogin
+					? { ...base, port }
+					: { host: base.host, from: base.from, port },
+			);
+
+			expect(createTransport).toHaveBeenCalledWith(
+				expect.objectContaining({ port, requireTLS }),
+			);
+		},
+	);
+
 	it("keeps an explicit SMTP_SECURE", () => {
 		createNodemailerTransport({ ...base, port: 2465, secure: false });
 

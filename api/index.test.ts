@@ -299,29 +299,39 @@ afterEach(() => {
 });
 
 describe("CORS", () => {
-	it.each([["http://localhost:3000"], ["http://localhost:3001"]])(
-		"allows the preflight of %s with credentials",
-		async (origin) => {
-			const res = await request(app)
-				.options("/admin-users/authenticate")
-				.set("Origin", origin)
-				.set("Access-Control-Request-Method", "POST")
-				.set("Access-Control-Request-Headers", "content-type");
+	it("allows the preflight of the public site with credentials", async () => {
+		const res = await request(app)
+			.options("/auth/refresh")
+			.set("Origin", "http://localhost:3000")
+			.set("Access-Control-Request-Method", "POST");
 
-			expect(res.headers["access-control-allow-origin"]).toBe(origin);
-			expect(res.headers["access-control-allow-credentials"]).toBe(
-				"true",
-			);
-		},
-	);
+		expect(res.headers["access-control-allow-origin"]).toBe(
+			"http://localhost:3000",
+		);
+		expect(res.headers["access-control-allow-credentials"]).toBe("true");
+	});
 
-	it("gives no allow header to another origin", async () => {
+	it("allows the preflight of the admin without credentials", async () => {
+		const res = await request(app)
+			.options("/admin-users/authenticate")
+			.set("Origin", "http://localhost:3001")
+			.set("Access-Control-Request-Method", "POST")
+			.set("Access-Control-Request-Headers", "content-type");
+
+		expect(res.headers["access-control-allow-origin"]).toBe(
+			"http://localhost:3001",
+		);
+		expect(res.headers["access-control-allow-credentials"]).toBeUndefined();
+	});
+
+	it("gives no allow header to another origin and keeps Vary", async () => {
 		const res = await request(app)
 			.options("/admin-users/authenticate")
 			.set("Origin", "https://evil.example")
 			.set("Access-Control-Request-Method", "POST");
 
 		expect(res.headers["access-control-allow-origin"]).toBeUndefined();
+		expect(res.headers.vary).toContain("Origin");
 	});
 });
 

@@ -264,6 +264,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	// verifyAdminRequest reads the admin of the token. Other usernames are
+	// not in the database, so POST /admin-users can create them.
+	hoisted.findUnique.mockImplementation(
+		async (query: { where?: { username?: string } }) =>
+			query?.where?.username === "admin"
+				? { id: 1, username: "admin", passwordChangedAt: null }
+				: null,
+	);
 	process.env.AUTH_SECRET_KEY = "test-secret";
 	loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
 });

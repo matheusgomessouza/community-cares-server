@@ -29,6 +29,11 @@ export class AdminPasswordResetController {
 				.json({ message: "Error: A valid email is required." });
 		}
 
+		// The answer goes out before the lookup. Before, a known e-mail also
+		// waited for the token writes and the mail, so the answer time told
+		// if an admin had that e-mail.
+		res.status(202).json({ message: GENERIC_MESSAGE });
+
 		try {
 			await new RequestPasswordResetService().request(parsed.data.email);
 		} catch (error) {
@@ -37,8 +42,6 @@ export class AdminPasswordResetController {
 				"[password-reset] request failed",
 			);
 		}
-
-		return res.status(202).json({ message: GENERIC_MESSAGE });
 	}
 
 	async validate(req: Request, res: Response) {

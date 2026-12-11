@@ -4,6 +4,14 @@ import * as jose from "jose";
 // No REFRESH_SECRET_KEY: auth-tokens.ts then signs both tokens with
 // AUTH_SECRET_KEY. That is the case the typ header must cover.
 vi.mock("env.js", () => ({ envs: {} }));
+vi.mock("api/repositories/admin-users-repository.js", () => ({
+	AdminUsersRepository: class {
+		findByUsername = async (username: string) => ({
+			username,
+			passwordChangedAt: null,
+		});
+	},
+}));
 
 const sharedKey = "shared-key-for-both-tokens";
 let tokens: typeof import("./auth-tokens.js");

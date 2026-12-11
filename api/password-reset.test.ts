@@ -628,6 +628,28 @@ describe("POST /admin-users/password-reset/request", () => {
 		vi.restoreAllMocks();
 	});
 
+	it("answers 202 before the database lookup ends", async () => {
+		let finishLookup: (rows: unknown[]) => void = () => {};
+		hoisted.client.adminUser.findMany.mockReturnValue(
+			new Promise((resolve) => {
+				finishLookup = resolve;
+			}),
+		);
+		const send = vi.fn().mockResolvedValue(undefined);
+		setMailTransport(send);
+
+		const response = await request(app)
+			.post("/admin-users/password-reset/request")
+			.send({ email: "admin@example.com" });
+
+		expect(response.status).toBe(202);
+		expect(response.body).toEqual({ message: genericMessage });
+		expect(send).not.toHaveBeenCalled();
+
+		finishLookup([{ id: 1, email: "admin@example.com" }]);
+		await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+	});
+
 	it("returns 202 and sends a link for an existing email", async () => {
 		hoisted.client.adminUser.findMany.mockResolvedValue([
 			{ id: 1, email: "admin@example.com" },
@@ -641,7 +663,7 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
-		expect(send).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
 		expect(hoisted.client.adminUser.findMany).toHaveBeenCalledWith({
 			where: {
 				email: { equals: "admin@example.com", mode: "insensitive" },
@@ -683,6 +705,10 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
+		await vi.waitFor(() =>
+			expect(hoisted.client.adminUser.findMany).toHaveBeenCalled(),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 20));
 		expect(send).not.toHaveBeenCalled();
 		expect(
 			hoisted.client.adminPasswordResetToken.create,
@@ -703,11 +729,11 @@ describe("POST /admin-users/password-reset/request", () => {
 			.send({ email: "admin@example.com" });
 
 		expect(response.status).toBe(202);
+		await vi.waitFor(() => expect(warn).toHaveBeenCalled());
 		expect(send).not.toHaveBeenCalled();
 		expect(
 			hoisted.client.adminPasswordResetToken.create,
 		).not.toHaveBeenCalled();
-		expect(warn).toHaveBeenCalled();
 	});
 
 	it("returns 400 for an invalid email", async () => {
@@ -743,6 +769,7 @@ describe("POST /admin-users/password-reset/request", () => {
 
 		expect(response.status).toBe(202);
 		expect(response.body).toEqual({ message: genericMessage });
+		await vi.waitFor(() => expect(error).toHaveBeenCalled());
 		expect(error).toHaveBeenCalledWith(
 			{
 				error: { name: "Error", code: "EENVELOPE", status: 550 },

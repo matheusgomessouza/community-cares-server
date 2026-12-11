@@ -1,5 +1,6 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
+import { noStore } from "api/lib/no-store.js";
 
 import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
 import { AdminPasswordResetController } from "../controllers/admin-password-reset-controller.js";
@@ -99,10 +100,7 @@ const router = express.Router();
 const adminPasswordResetController = new AdminPasswordResetController();
 
 // A GET with ?token= in the browser cache kept the reset token after use.
-router.use((_req: Request, res: Response, next: express.NextFunction) => {
-	res.set("Cache-Control", "no-store");
-	next();
-});
+router.use(noStore);
 
 const requestLimiter = createRateLimiter({
 	windowMs: RATE_LIMIT_WINDOW_MS,

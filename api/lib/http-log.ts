@@ -85,9 +85,14 @@ export function httpLoggerOptions(logger: pino.Logger): Options {
 				// so the change goes to a copy.
 				const referer = req.headers?.referer;
 				if (typeof referer === "string") {
+					// A browser never sends the fragment, but another client can
+					// send "#token=" with no "?", which redactUrl keeps whole.
+					const hash = referer.indexOf("#");
+					const withoutFragment =
+						hash === -1 ? referer : referer.slice(0, hash);
 					req.headers = {
 						...req.headers,
-						referer: redactUrl(referer),
+						referer: redactUrl(withoutFragment),
 					};
 				}
 				return req;

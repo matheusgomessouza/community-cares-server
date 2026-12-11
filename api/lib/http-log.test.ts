@@ -61,6 +61,24 @@ describe("HTTP request log", () => {
 			"https://admin.example/reset-password?token=[REDACTED]&lang=en",
 		);
 	});
+
+	it("drops the fragment of the Referer header", async () => {
+		const { app, lines } = appWithCapturedLog();
+
+		await request(app)
+			.get("/admin-users/password-reset/validate")
+			.set(
+				"Referer",
+				"https://admin.example/reset-password#token=CANARY-hash",
+			);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(lines.join("")).not.toContain("CANARY-hash");
+		const entry = JSON.parse(lines[lines.length - 1]);
+		expect(entry.req.headers.referer).toBe(
+			"https://admin.example/reset-password",
+		);
+	});
 });
 
 describe("HTTP response log", () => {

@@ -329,6 +329,7 @@ describe("POST /authenticate", () => {
 			.send({ code: "valid-code", env: "dev" });
 
 		expect(res.status).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(res.body).toEqual({
 			access_token: "mock-access-token",
 			refresh_token: "mock-refresh-token",
@@ -384,6 +385,7 @@ describe("POST /authenticate-admin", () => {
 		expect(hoisted.findUnique).toHaveBeenCalledWith({
 			where: { username: "alice" },
 		} as AdminUserFindUniqueArgs);
+		expect(res.headers["cache-control"]).toBe("no-store");
 		for (const create of [createAccessToken, createRefreshToken]) {
 			expect(vi.mocked(create)).toHaveBeenCalledWith({
 				sub: "alice",
@@ -1445,6 +1447,7 @@ describe("malformed cookies", () => {
 			.send({ refresh_token: "current.e30.sig" });
 
 		expect(res.status).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith({
 			sub: "admin",
 			role: "admin",

@@ -17,6 +17,7 @@ import locationsRouter from "api/routes/locations.js";
 import pendingLocationsRouter from "api/routes/pending-locations.js";
 import authRouter from "api/routes/auth.js";
 import uploadsRouter from "api/routes/uploads.js";
+import { allowedOrigins } from "api/lib/allowed-origins.js";
 import { setMailTransport } from "api/lib/mailer.js";
 import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
 
@@ -201,7 +202,7 @@ app.use(pinoHttp(httpLoggerOptions(logger)));
 app.use(bodyParser.json());
 app.use(
 	cors({
-		origin: envs.FRONTEND_ORIGIN || "http://localhost:3000",
+		origin: allowedOrigins(envs.FRONTEND_ORIGIN, envs.ADMIN_FRONTEND_URL),
 		credentials: true,
 	}),
 );

@@ -63,7 +63,7 @@ Endpoints:
 - `POST /admin-users/password-reset/confirm` with `{ token, password }`
 
 Variáveis / Variables:
-- `ADMIN_FRONTEND_URL`: base URL of the admin frontend. The reset link uses it.
+- `ADMIN_FRONTEND_URL`: base URL of the admin frontend. The reset link uses it, and CORS allows its origin together with `FRONTEND_ORIGIN`.
 - `PASSWORD_RESET_TOKEN_TTL_MINUTES`: token lifetime in minutes. Default is 30.
 
 Transporte de e-mail / Mail transport:

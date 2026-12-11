@@ -39,6 +39,20 @@ export class RefreshTokensRepository {
 		store.delete(token);
 	}
 
+	/**
+	 * Reads and deletes in 1 synchronous step. With isRevoked and then revoke,
+	 * 2 refreshes of one token could both pass the read and both get a new
+	 * session.
+	 */
+	async consume(token: string) {
+		const item = store.get(token);
+		store.delete(token);
+		return (
+			item !== undefined &&
+			(item.expiresAt === undefined || Date.now() < item.expiresAt)
+		);
+	}
+
 	async isRevoked(token: string) {
 		const item = store.get(token);
 		if (!item) return true;

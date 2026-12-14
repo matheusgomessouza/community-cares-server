@@ -1488,6 +1488,21 @@ describe("malformed cookies", () => {
 		},
 	);
 
+	it("POST /auth/refresh refuses a refresh token without a string sub and revokes it", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({ name: "Ana" });
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(401);
+		expect(res.body).toEqual({ message: "Invalid refresh token" });
+		expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
+		expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
 	it("POST /auth/refresh copies only the profile of the sign-in to the new tokens", async () => {
 		const profile = {
 			sub: "github:42",
@@ -1514,9 +1529,7 @@ describe("malformed cookies", () => {
 		expect(res.status).toBe(200);
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith(profile);
-		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith(
-			profile,
-		);
+		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith(profile);
 		expect(hoisted.refreshSave).toHaveBeenCalledWith(
 			"mock-refresh-token",
 			"github:42",

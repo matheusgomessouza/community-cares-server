@@ -21,6 +21,6 @@ describe("package.json scripts", () => {
 			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 		);
 
-		expect(pkg.scripts.lint).toContain('"api/**/*.ts"');
+		expect(pkg.scripts.lint).toMatch(/(["'])api\/\*\*\/\*\.ts\1/);
 	});
 });

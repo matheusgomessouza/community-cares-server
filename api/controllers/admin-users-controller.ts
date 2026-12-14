@@ -1,12 +1,7 @@
 import { Request, Response } from "express";
 import { AdminUsersAuthenticateService } from "../services/admin-users/authenticate.js";
 import { AdminUsersCreateService } from "api/services/admin-users/create.js";
-import {
-	createAccessToken,
-	createRefreshToken,
-	setRefreshCookie,
-} from "api/services/auth-tokens.js";
-import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { createAccessToken } from "api/services/auth-tokens.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { passwordVersion } from "api/lib/password-version.js";
 import { logger } from "api/lib/logger.js";
@@ -14,7 +9,7 @@ import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
 
 export class AdminUsersController {
 	async authenticate(req: Request, res: Response) {
-		const { username, password, env } = req.body ?? {};
+		const { username, password } = req.body ?? {};
 
 		// A non-string value reached Prisma and argon2 and answered 500.
 		if (
@@ -42,32 +37,20 @@ export class AdminUsersController {
 					.status(401)
 					.json({ message: "Error: Invalid username or password." });
 			} else {
+				// No refresh token: the admin site never renews a session, and
+				// its sign-out cannot revoke a token that only the sign-in
+				// answer held. That token gave 30 days of admin access after
+				// the sign-out.
 				const accessToken = await createAccessToken({
 					sub: username,
 					role: "admin",
 					pwv: passwordVersion(admin),
 				});
-				const refreshToken = await createRefreshToken({
-					sub: username,
-					role: "admin",
-					pwv: passwordVersion(admin),
+
+				return res.status(200).json({
+					message: "Authentication successfully done.",
+					token: accessToken,
 				});
-
-				const repo = new RefreshTokensRepository();
-				await repo.save(refreshToken, username);
-
-				if (env === "web") {
-					setRefreshCookie(res, refreshToken);
-					return res
-						.status(200)
-						.json({ message: "Authentication successfully done." });
-				} else {
-					return res.status(200).json({
-						message: "Authentication successfully done.",
-						token: accessToken,
-						refresh_token: refreshToken,
-					});
-				}
 			}
 		} catch (error) {
 			logger.error(

@@ -6,6 +6,7 @@ import { logger } from "api/lib/logger.js";
 import {
 	createAccessToken,
 	createRefreshToken,
+	setRefreshCookie,
 } from "api/services/auth-tokens.js";
 import {
 	expect,
@@ -418,19 +419,43 @@ describe("POST /authenticate-admin", () => {
 		expect(res.body).toEqual({
 			message: "Authentication successfully done.",
 			token: expect.any(String),
-			refresh_token: "mock-refresh-token", // Added expectation
 		});
 		expect(hoisted.findUnique).toHaveBeenCalledWith({
 			where: { username: "alice" },
 		} as AdminUserFindUniqueArgs);
 		expect(res.headers["cache-control"]).toBe("no-store");
-		for (const create of [createAccessToken, createRefreshToken]) {
-			expect(vi.mocked(create)).toHaveBeenCalledWith({
-				sub: "alice",
-				role: "admin",
-				pwv: changedAt.getTime(),
-			});
-		}
+		expect(vi.mocked(createAccessToken)).toHaveBeenCalledWith({
+			sub: "alice",
+			role: "admin",
+			pwv: changedAt.getTime(),
+		});
+		expect(vi.mocked(createRefreshToken)).not.toHaveBeenCalled();
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		expect(vi.mocked(setRefreshCookie)).not.toHaveBeenCalled();
+		expect(res.headers["set-cookie"]).toBeUndefined();
+	});
+
+	it("gives no refresh token when the client asks for the web flow", async () => {
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			username: "alice",
+			password: "hashed",
+		});
+		argon2.verify.mockResolvedValue(true);
+
+		const res = await request(app)
+			.post("/admin-users/authenticate")
+			.send({ username: "alice", password: "secret", env: "web" });
+
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({
+			message: "Authentication successfully done.",
+			token: expect.any(String),
+		});
+		expect(vi.mocked(createRefreshToken)).not.toHaveBeenCalled();
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		expect(vi.mocked(setRefreshCookie)).not.toHaveBeenCalled();
+		expect(res.headers["set-cookie"]).toBeUndefined();
 	});
 
 	it("returns 401 when password is incorrect", async () => {

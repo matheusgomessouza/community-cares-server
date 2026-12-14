@@ -6,6 +6,7 @@
 	"main": "index.ts",
 	"scripts": {
 		"start": "tsx server.ts",
+		"postinstall": "prisma generate",
 		"start:dev": "tsx watch server.ts dotenv -e .env.local",
 		"migrate": "tsx migrate.ts",
 		"test": "vitest run",

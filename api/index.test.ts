@@ -6,6 +6,7 @@ import { logger } from "api/lib/logger.js";
 import {
 	createAccessToken,
 	createRefreshToken,
+	setRefreshCookie,
 } from "api/services/auth-tokens.js";
 import {
 	expect,
@@ -430,6 +431,7 @@ describe("POST /authenticate-admin", () => {
 		});
 		expect(vi.mocked(createRefreshToken)).not.toHaveBeenCalled();
 		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		expect(vi.mocked(setRefreshCookie)).not.toHaveBeenCalled();
 		expect(res.headers["set-cookie"]).toBeUndefined();
 	});
 
@@ -452,6 +454,7 @@ describe("POST /authenticate-admin", () => {
 		});
 		expect(vi.mocked(createRefreshToken)).not.toHaveBeenCalled();
 		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		expect(vi.mocked(setRefreshCookie)).not.toHaveBeenCalled();
 		expect(res.headers["set-cookie"]).toBeUndefined();
 	});
 

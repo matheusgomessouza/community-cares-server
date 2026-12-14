@@ -11,6 +11,6 @@ describe("package.json scripts", () => {
 			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 		);
 
-		expect(pkg.scripts.postinstall).toMatch(/\bprisma generate\b/);
+		expect(pkg.scripts.postinstall).toBe("prisma generate");
 	});
 });

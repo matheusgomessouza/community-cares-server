@@ -45,8 +45,7 @@ export class AdminPasswordResetController {
 	}
 
 	async validate(req: Request, res: Response) {
-		const source =
-			req.method === "POST" ? req.body?.token : req.query.token;
+		const source = req.body?.token;
 		const rawToken = typeof source === "string" ? source : "";
 
 		try {

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import type { JWTPayload } from "jose";
 import { logger } from "api/lib/logger.js";
 import {
 	verifyRefreshToken,
@@ -8,11 +9,25 @@ import {
 	clearRefreshCookie,
 } from "api/services/auth-tokens.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
-import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
-import {
-	matchesPasswordVersion,
-	passwordVersion,
-} from "api/lib/password-version.js";
+
+// The new tokens get only the profile of the GitHub or Google sign-in. Before,
+// they got only sub and role, so /auth/me lost the name after the 1st refresh.
+const PROFILE_CLAIMS = [
+	"sub",
+	"provider",
+	"providerId",
+	"name",
+	"avatar_url",
+	"email",
+] as const;
+
+function profileClaims(payload: JWTPayload): JWTPayload {
+	const claims: JWTPayload = {};
+	for (const key of PROFILE_CLAIMS) {
+		if (payload[key] !== undefined) claims[key] = payload[key];
+	}
+	return claims;
+}
 
 function getCookies(req: Request) {
 	if (req.cookies) return req.cookies;
@@ -58,43 +73,24 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
-		// The reset revokes the stored refresh tokens only after its commit. A
-		// client that refreshed in a loop got new tokens in that gap and kept
-		// admin access for 15 min.
-		let passwordClaim: { pwv?: number } = {};
-		if (payload.role === "admin") {
-			const admin =
-				typeof payload.sub === "string"
-					? await new AdminUsersRepository().findByUsername(
-							payload.sub,
-						)
-					: null;
-			if (!admin || !matchesPasswordVersion(payload, admin)) {
-				await repo.revoke(token);
-				return res
-					.status(401)
-					.json({ message: "Refresh token revoked" });
-			}
-			passwordClaim = { pwv: passwordVersion(admin) };
+		// Only the user sign-ins create refresh tokens, and their tokens have
+		// no role. The admin sign-in stopped giving one in #38. A role here can
+		// only come from an older admin token, and a refresh must not turn it
+		// into a new admin access token.
+		if ("role" in payload || typeof payload.sub !== "string") {
+			await repo.revoke(token);
+			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
 		if (!(await repo.consume(token))) {
 			return res.status(401).json({ message: "Refresh token revoked" });
 		}
 
-		const accessToken = await createAccessToken({
-			sub: payload.sub,
-			role: payload.role,
-			...passwordClaim,
-		});
+		const claims = profileClaims(payload);
+		const accessToken = await createAccessToken(claims);
+		const newRefreshToken = await createRefreshToken(claims);
 
-		const newRefreshToken = await createRefreshToken({
-			sub: payload.sub,
-			role: payload.role,
-			...passwordClaim,
-		});
-
-		await repo.save(newRefreshToken, payload.sub as string);
+		await repo.save(newRefreshToken, payload.sub);
 
 		if (cookieToken) {
 			setRefreshCookie(res, newRefreshToken);

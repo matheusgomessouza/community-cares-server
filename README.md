@@ -59,7 +59,7 @@ Testes / Tests:
 
 Endpoints:
 - `POST /admin-users/password-reset/request` with `{ email }`
-- `GET /admin-users/password-reset/validate?token=...`
+- `POST /admin-users/password-reset/validate` with `{ token }`
 - `POST /admin-users/password-reset/confirm` with `{ token, password }`
 
 Variáveis / Variables:

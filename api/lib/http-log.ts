@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { Options } from "pino-http";
 import type pino from "pino";
 
-// pino-http logs req.url and req.query of every request. The admin sends the
-// password reset token in GET /admin-users/password-reset/validate?token=, and
-// the redact paths of the logger do not reach inside a URL string.
+// pino-http logs req.url and req.query of every request. An old admin page or
+// a client error can still put a token in a query string, and the redact paths
+// of the logger do not reach inside a URL string.
 const SENSITIVE_QUERY_KEYS = new Set([
 	"token",
 	"code",

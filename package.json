@@ -11,7 +11,7 @@
 		"migrate": "tsx migrate.ts",
 		"test": "vitest run",
 		"coverage": "vitest run --coverage",
-		"lint": "npx eslint bootstrap.ts server.ts migrate.ts api/**/*.ts",
+		"lint": "npx eslint bootstrap.ts server.ts migrate.ts \"api/**/*.ts\"",
 		"pretty": "prettier --write 'api/**/*.ts'",
 		"prepare": "husky"
 	},

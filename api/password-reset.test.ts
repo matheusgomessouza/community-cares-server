@@ -398,9 +398,9 @@ describe("/admin-users/password-reset/validate", () => {
 			expiresAt,
 		});
 
-		const response = await request(app).get(
-			"/admin-users/password-reset/validate?token=raw-token",
-		);
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate")
+			.send({ token: "raw-token" });
 
 		expect(response.status).toBe(200);
 		expect(response.body).toEqual({
@@ -474,9 +474,9 @@ describe("/admin-users/password-reset/validate", () => {
 			null,
 		);
 
-		const response = await request(app).get(
-			"/admin-users/password-reset/validate?token=raw-token",
-		);
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate")
+			.send({ token: "raw-token" });
 
 		expect(response.status).toBe(400);
 		expect(response.body).toEqual({
@@ -493,9 +493,9 @@ describe("/admin-users/password-reset/validate", () => {
 		);
 		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
 
-		const response = await request(app).get(
-			"/admin-users/password-reset/validate?token=raw-token",
-		);
+		const response = await request(app)
+			.post("/admin-users/password-reset/validate")
+			.send({ token: "raw-token" });
 
 		expect(response.status).toBe(500);
 		expect(response.body).toEqual({
@@ -513,12 +513,12 @@ describe("/admin-users/password-reset/validate", () => {
 		expect(logText(error.mock.calls)).not.toContain("db.internal");
 	});
 
-	it("returns 400 when the token is missing", async () => {
+	it("answers 404 to a GET with the token in the query", async () => {
 		const response = await request(app).get(
-			"/admin-users/password-reset/validate",
+			"/admin-users/password-reset/validate?token=raw-token",
 		);
 
-		expect(response.status).toBe(400);
+		expect(response.status).toBe(404);
 		expect(
 			hoisted.client.adminPasswordResetToken.findFirst,
 		).not.toHaveBeenCalled();

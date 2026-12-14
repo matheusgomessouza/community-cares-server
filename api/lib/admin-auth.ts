@@ -11,7 +11,7 @@ export type AdminCheck =
  * A valid signature is not enough: the GitHub and Google sign-ins of the app
  * users also get an access token signed with AUTH_SECRET_KEY. Only the admin
  * sign-in puts role "admin" in the token (api/controllers/admin-users-controller.ts),
- * and /auth/refresh copies the role to the new token.
+ * and /auth/refresh refuses a refresh token with a role.
  */
 export async function verifyAdminRequest(
 	authorization: string | undefined,

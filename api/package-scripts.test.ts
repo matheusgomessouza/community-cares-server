@@ -13,4 +13,14 @@ describe("package.json scripts", () => {
 
 		expect(pkg.scripts.postinstall).toBe("prisma generate");
 	});
+
+	// npm runs scripts with sh, which has no globstar: an unquoted api/**/*.ts
+	// became api/*/*.ts and skipped api/index.ts and api/services/admin-users.
+	it("gives the api glob to ESLint without expansion by the shell", () => {
+		const pkg = JSON.parse(
+			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+		);
+
+		expect(pkg.scripts.lint).toMatch(/(["'])api\/\*\*\/\*\.ts\1/);
+	});
 });

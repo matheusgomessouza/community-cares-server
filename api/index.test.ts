@@ -1436,7 +1436,7 @@ describe("malformed cookies", () => {
 		hoisted.verifyRefreshToken.mockReset();
 		hoisted.verifyRefreshToken.mockResolvedValue({
 			sub: "user-1",
-			role: "user",
+			provider: "github",
 		});
 		hoisted.refreshConsume
 			.mockResolvedValueOnce(true)
@@ -1465,43 +1465,60 @@ describe("malformed cookies", () => {
 		hoisted.verifyRefreshToken.mockReset();
 	});
 
-	it("POST /auth/refresh refuses an admin refresh token of the old password and revokes it", async () => {
+	it.each([
+		["admin", { sub: "admin", role: "admin", pwv: 0 }],
+		["user", { sub: "github:1", role: "user" }],
+	])(
+		"POST /auth/refresh refuses a refresh token with role %s and revokes it",
+		async (_role, payload) => {
+			hoisted.verifyRefreshToken.mockReset();
+			hoisted.verifyRefreshToken.mockResolvedValue(payload);
+
+			const res = await request(app)
+				.post("/auth/refresh")
+				.send({ refresh_token: "old.e30.sig" });
+
+			expect(res.status).toBe(401);
+			expect(res.body).toEqual({ message: "Invalid refresh token" });
+			expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
+			expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+			expect(hoisted.refreshSave).not.toHaveBeenCalled();
+			expect(vi.mocked(createAccessToken)).not.toHaveBeenCalled();
+			hoisted.verifyRefreshToken.mockReset();
+		},
+	);
+
+	it("POST /auth/refresh refuses a refresh token without a string sub and revokes it", async () => {
 		hoisted.verifyRefreshToken.mockReset();
-		hoisted.verifyRefreshToken.mockResolvedValue({
-			sub: "admin",
-			role: "admin",
-			pwv: 0,
-		});
-		hoisted.findUnique.mockResolvedValue({
-			id: 1,
-			username: "admin",
-			passwordChangedAt: new Date("2026-12-11T12:00:00.900Z"),
-		});
+		hoisted.verifyRefreshToken.mockResolvedValue({ name: "Ana" });
 
 		const res = await request(app)
 			.post("/auth/refresh")
 			.send({ refresh_token: "old.e30.sig" });
 
 		expect(res.status).toBe(401);
-		expect(res.body).toEqual({ message: "Refresh token revoked" });
+		expect(res.body).toEqual({ message: "Invalid refresh token" });
 		expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
 		expect(hoisted.refreshConsume).not.toHaveBeenCalled();
-		expect(hoisted.refreshSave).not.toHaveBeenCalled();
 		hoisted.verifyRefreshToken.mockReset();
 	});
 
-	it("POST /auth/refresh copies the current password version to the new admin tokens", async () => {
-		const changedAt = new Date("2026-12-11T12:00:00.900Z");
+	it("POST /auth/refresh copies only the profile of the sign-in to the new tokens", async () => {
+		const profile = {
+			sub: "github:42",
+			provider: "github",
+			providerId: "42",
+			name: "Ana",
+			avatar_url: "https://avatars.example/42",
+			email: "ana@example.com",
+		};
 		hoisted.verifyRefreshToken.mockReset();
 		hoisted.verifyRefreshToken.mockResolvedValue({
-			sub: "admin",
-			role: "admin",
-			pwv: changedAt.getTime(),
-		});
-		hoisted.findUnique.mockResolvedValue({
-			id: 1,
-			username: "admin",
-			passwordChangedAt: changedAt,
+			...profile,
+			pwv: 1,
+			jti: "old-jti",
+			iat: 1,
+			exp: 2,
 		});
 		hoisted.refreshConsume.mockResolvedValueOnce(true);
 
@@ -1511,16 +1528,12 @@ describe("malformed cookies", () => {
 
 		expect(res.status).toBe(200);
 		expect(res.headers["cache-control"]).toBe("no-store");
-		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith({
-			sub: "admin",
-			role: "admin",
-			pwv: changedAt.getTime(),
-		});
-		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith({
-			sub: "admin",
-			role: "admin",
-			pwv: changedAt.getTime(),
-		});
+		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith(profile);
+		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith(profile);
+		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+			"mock-refresh-token",
+			"github:42",
+		);
 		hoisted.verifyRefreshToken.mockReset();
 	});
 

@@ -28,6 +28,7 @@ type AdminUserFindUniqueArgs = {
 
 // Hoisted references so vi.mock can access them
 const hoisted = vi.hoisted(() => ({
+	swaggerLoaded: vi.fn(),
 	refreshConsume: vi.fn(),
 	refreshSave: vi.fn(),
 	refreshRevoke: vi.fn(),
@@ -257,6 +258,17 @@ let argon2: {
 	verify: ReturnType<typeof vi.fn>;
 };
 
+vi.mock("../swagger.js", () => {
+	hoisted.swaggerLoaded();
+	return {
+		default: {
+			openapi: "3.0.0",
+			info: { title: "test", version: "1" },
+			paths: {},
+		},
+	};
+});
+
 beforeAll(async () => {
 	// Import mock dependencies setup
 	const module = await import("./index.js");
@@ -333,6 +345,20 @@ describe("CORS", () => {
 
 		expect(res.headers["access-control-allow-origin"]).toBeUndefined();
 		expect(res.headers.vary).toContain("Origin");
+	});
+});
+
+describe("API docs", () => {
+	it("load on the first request and not in the boot", async () => {
+		expect(hoisted.swaggerLoaded).not.toHaveBeenCalled();
+
+		const first = await request(app).get("/api-docs/");
+		const second = await request(app).get("/api-docs/");
+
+		expect(first.status).toBe(200);
+		expect(first.text).toContain("Swagger UI");
+		expect(second.status).toBe(200);
+		expect(hoisted.swaggerLoaded).toHaveBeenCalledTimes(1);
 	});
 });
 

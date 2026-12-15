@@ -6,3 +6,6 @@
 # Dependencies
 node_modules
 .vercel
+
+# Build output (npm run build, run by postinstall)
+dist

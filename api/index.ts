@@ -3,8 +3,6 @@ import cors from "cors";
 import express from "express";
 import bodyParser from "body-parser";
 import pinoHttp from "pino-http";
-import swaggerUi from "swagger-ui-express";
-import swaggerSpec from "../swagger.js";
 import { envs } from "env.js";
 import { logger } from "api/lib/logger.js";
 import { httpLoggerOptions } from "api/lib/http-log.js";
@@ -201,7 +199,7 @@ app.use(pinoHttp(httpLoggerOptions(logger)));
 
 app.use(bodyParser.json());
 app.use(cors(corsOptions(envs.FRONTEND_ORIGIN, envs.ADMIN_FRONTEND_URL)));
-app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+app.use("/api-docs", apiDocs());
 
 app.use("/auth", authRouter);
 app.use("/users", usersRouter);
@@ -232,6 +230,26 @@ app.get("/", (req, res) => {
 });
 
 app.use(errorHandler);
+
+/**
+ * The spec is parsed from the JSDoc of every route file. The free Render
+ * instance sleeps and boots on a user request, so the docs load on their
+ * first request and not in the boot.
+ */
+function apiDocs(): express.RequestHandler {
+	const router = express.Router();
+	let ready: Promise<void> | undefined;
+
+	return (req, res, next) => {
+		ready ??= Promise.all([
+			import("swagger-ui-express"),
+			import("../swagger.js"),
+		]).then(([{ default: swaggerUi }, { default: swaggerSpec }]) => {
+			router.use(swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+		});
+		ready.then(() => router(req, res, next), next);
+	};
+}
 
 if (process.env.NODE_ENV !== "test") {
 	app.listen(port, "0.0.0.0", () => {

@@ -971,6 +971,12 @@ describe("GET /pending-locations", () => {
 			message: "Pending locations retrieved successfully",
 			payload: hoisted.mockPendingLocations,
 		});
+		expect(res.headers["cache-control"]).toBe("no-store");
+	});
+
+	it("sends no-store also on the 401, before the admin check", async () => {
+		const res = await request(app).get("/pending-locations");
+		expect(res.headers["cache-control"]).toBe("no-store");
 	});
 });
 

@@ -1,8 +1,11 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
+import { noStore } from "api/lib/no-store.js";
 import { PendingLocationsController } from "../controllers/pending-locations-controller.js";
 
 const router = express.Router();
+// The queue holds the contact, the address and the photo that a person sent.
+router.use(noStore);
 const pendingLocationsController = new PendingLocationsController();
 
 /**

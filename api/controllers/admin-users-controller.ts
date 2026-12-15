@@ -1,11 +1,30 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import { AdminUsersAuthenticateService } from "../services/admin-users/authenticate.js";
-import { AdminUsersCreateService } from "api/services/admin-users/create.js";
+import {
+	AdminUsersCreateService,
+	DuplicateAdminEmailError,
+} from "api/services/admin-users/create.js";
 import { createAccessToken } from "api/services/auth-tokens.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { passwordVersion } from "api/lib/password-version.js";
 import { logger } from "api/lib/logger.js";
 import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
+
+const notBlank = (max: number) =>
+	z
+		.string()
+		.max(max)
+		.refine((value) => value.trim().length > 0);
+
+// The password rule is the rule of the password reset
+// (admin-password-reset-controller.ts), so both ways to set a password agree.
+const newAdminSchema = z.object({
+	name: notBlank(100),
+	username: notBlank(50),
+	email: z.email().max(254),
+	password: z.string().min(8).max(128),
+});
 
 export class AdminUsersController {
 	async authenticate(req: Request, res: Response) {
@@ -81,7 +100,14 @@ export class AdminUsersController {
 			return res.status(admin.status).json({ message: admin.message });
 		}
 
-		const { name, username, email, password } = req.body;
+		const parsed = newAdminSchema.safeParse(req.body);
+		if (!parsed.success) {
+			return res.status(400).json({
+				message:
+					"Error: Send a name, a username, a valid e-mail and a password of 8 to 128 characters.",
+			});
+		}
+		const { name, username, email, password } = parsed.data;
 
 		try {
 			const adminUsersCreateService = new AdminUsersCreateService();
@@ -92,8 +118,17 @@ export class AdminUsersController {
 				password,
 			);
 
+			logger.info(
+				{ createdBy: admin.admin.username, adminUserId: response.id },
+				"admin user created",
+			);
 			res.status(201).json({ message: response.message });
 		} catch (error) {
+			if (error instanceof DuplicateAdminEmailError) {
+				return res.status(400).json({
+					message: "Error: This e-mail is already in use.",
+				});
+			}
 			if (prismaErrorCode(error) === "P2002") {
 				return res.status(400).json({
 					message: "Error: This username is already in use.",

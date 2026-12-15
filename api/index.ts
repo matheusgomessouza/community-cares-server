@@ -59,12 +59,18 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *       properties:
  *         name:
  *           type: string
+ *           maxLength: 100
  *         username:
  *           type: string
+ *           maxLength: 50
  *         email:
  *           type: string
+ *           format: email
+ *           maxLength: 254
  *         password:
  *           type: string
+ *           minLength: 8
+ *           maxLength: 128
  *     AdminAuthInput:
  *       type: object
  *       required: [username, password]

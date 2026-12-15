@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import * as jose from "jose";
 import { Response } from "express";
 import { envs } from "env.js";
+import { logger } from "api/lib/logger.js";
+import { secretWarnings } from "api/lib/secret-strength.js";
 import {
 	ACCESS_TOKEN_TYP,
 	REFRESH_TOKEN_TYP,
@@ -24,6 +26,16 @@ if (!rawRefreshSecret) {
 	);
 }
 const refreshSecret = new TextEncoder().encode(rawRefreshSecret);
+
+// A warning and not a stop: the length of the production secrets is not
+// known, and a stop would take the API down on deploy. The message has no
+// part of a secret.
+for (const warning of secretWarnings(
+	rawAccessSecret,
+	envs.REFRESH_SECRET_KEY,
+)) {
+	logger.warn(warning);
+}
 export async function createAccessToken(payload: jose.JWTPayload = {}) {
 	return await new jose.SignJWT(payload)
 		.setProtectedHeader({ alg: "HS256", typ: ACCESS_TOKEN_TYP })

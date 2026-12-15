@@ -80,6 +80,7 @@ const hoisted = vi.hoisted(() => ({
 	pendingDelete: vi.fn(),
 	locationsCreate: vi.fn(),
 	adminUserCreate: vi.fn(),
+	adminUserFindMany: vi.fn(),
 	locationsUpdate: vi.fn(),
 	jwtVerify: vi.fn(),
 	fetch: vi.fn(),
@@ -155,6 +156,7 @@ vi.mock("@prisma/client", () => {
 			};
 			adminUser = {
 				findUnique,
+				findMany: hoisted.adminUserFindMany,
 				create: hoisted.adminUserCreate,
 			};
 			pendingLocations = {
@@ -303,6 +305,7 @@ beforeEach(() => {
 				? { id: 1, username: "admin", passwordChangedAt: null }
 				: null,
 	);
+	hoisted.adminUserFindMany.mockResolvedValue([]);
 	process.env.AUTH_SECRET_KEY = "test-secret";
 	loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
 });
@@ -720,7 +723,7 @@ describe("POST /admin-users", () => {
 
 	it("creates the admin for an admin token", async () => {
 		hoisted.jwtVerify.mockResolvedValue(adminToken);
-		hoisted.adminUserCreate.mockResolvedValue({});
+		hoisted.adminUserCreate.mockResolvedValue({ id: 7 });
 		const res = await request(app)
 			.post("/admin-users")
 			.set("Authorization", "Bearer admin-token_.e30.sig")
@@ -734,7 +737,77 @@ describe("POST /admin-users", () => {
 				email: "ana@example.com",
 				password: "hashed-password",
 			},
+			select: { id: true },
 		});
+	});
+
+	it("logs which admin created the account, without the e-mail or the password", async () => {
+		const infoSpy = vi.spyOn(logger, "info").mockImplementation(() => {});
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserCreate.mockResolvedValue({ id: 7 });
+		await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send(newAdmin);
+
+		const created = infoSpy.mock.calls.find(
+			(call) => call[1] === "admin user created",
+		);
+		infoSpy.mockRestore();
+		expect(created?.[0]).toEqual({ createdBy: "admin", adminUserId: 7 });
+		expect(JSON.stringify(created)).not.toMatch(
+			/example\.com|a-long-password/i,
+		);
+	});
+
+	it("returns 400 when another admin has the e-mail, in any case", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserFindMany.mockResolvedValue([{ id: 3 }]);
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send(newAdmin);
+		expect(res.status).toBe(400);
+		expect(res.body.message).toBe("Error: This e-mail is already in use.");
+		expect(hoisted.adminUserFindMany).toHaveBeenCalledWith({
+			where: {
+				email: { equals: "ana@example.com", mode: "insensitive" },
+			},
+			take: 1,
+		});
+		expect(hoisted.adminUserCreate).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["a password of 7 characters", { password: "1234567" }],
+		["a password of 129 characters", { password: "a".repeat(129) }],
+		["an invalid e-mail", { email: "ana-at-example" }],
+		["a blank name", { name: "   " }],
+		["a blank username", { username: "" }],
+		["a username of 51 characters", { username: "a".repeat(51) }],
+		["no password", { password: undefined }],
+		["a password that is not a string", { password: 12345678 }],
+	])("returns 400 for %s and creates no admin", async (_label, change) => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		const res = await request(app)
+			.post("/admin-users")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send({ ...newAdmin, ...change });
+		expect(res.status).toBe(400);
+		expect(hoisted.adminUserFindMany).not.toHaveBeenCalled();
+		expect(hoisted.adminUserCreate).not.toHaveBeenCalled();
+	});
+
+	it("accepts a password of 8 and of 128 characters", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.adminUserCreate.mockResolvedValue({ id: 8 });
+		for (const password of ["12345678", "a".repeat(128)]) {
+			const res = await request(app)
+				.post("/admin-users")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ ...newAdmin, password });
+			expect(res.status).toBe(201);
+		}
 	});
 
 	it("returns 400 when the username is already in use", async () => {

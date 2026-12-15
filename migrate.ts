@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { loadSecrets } from "./bootstrap.js";
 
 /**
@@ -11,7 +12,11 @@ if (process.env.NODE_ENV === "production") {
 	await loadSecrets();
 }
 
-const result = spawnSync("npx", ["prisma", "migrate", "deploy"], {
+// The Prisma CLI runs without `npx`, which resolves the package again on
+// every boot of the free instance.
+const prismaCli = createRequire(import.meta.url).resolve("prisma/build/index.js");
+
+const result = spawnSync(process.execPath, [prismaCli, "migrate", "deploy"], {
 	stdio: "inherit",
 	env: process.env,
 });

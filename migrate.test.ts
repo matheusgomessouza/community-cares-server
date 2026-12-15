@@ -29,4 +29,17 @@ describe("migrate entry", () => {
 
 		expect(order).toEqual(["secrets", "migrate"]);
 	});
+
+	it("runs the Prisma CLI with node and not with npx", async () => {
+		const { spawnSync } = await import("node:child_process");
+
+		const [command, args] = vi.mocked(spawnSync).mock.calls[0] as unknown as [
+			string,
+			string[],
+		];
+
+		expect(command).toBe(process.execPath);
+		expect(args[0]).toMatch(/[\\/]prisma[\\/]build[\\/]index\.js$/);
+		expect(args.slice(1)).toEqual(["migrate", "deploy"]);
+	});
 });

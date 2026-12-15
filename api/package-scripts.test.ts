@@ -6,12 +6,31 @@ describe("package.json scripts", () => {
 	// lockfile, npm install does not regenerate the Prisma client, and a new
 	// model is missing at run time. On 2026-12-13 the password reset answered
 	// 500 for this reason.
-	it("regenerates the Prisma client after every install", () => {
+	it("regenerates the Prisma client and the bundle after every install", () => {
 		const pkg = JSON.parse(
 			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 		);
 
-		expect(pkg.scripts.postinstall).toBe("prisma generate");
+		expect(pkg.scripts.postinstall).toBe(
+			"prisma generate && npm run build",
+		);
+	});
+
+	// The free Render instance sleeps and boots on a user request. tsx
+	// compiled every file on each boot, and the site gives up on the API
+	// after 15 s, so the GitHub login failed until a later attempt.
+	it("boots from the bundle that the install builds", () => {
+		const pkg = JSON.parse(
+			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+		);
+
+		expect(pkg.scripts.start).toBe("node dist/server.js");
+		expect(pkg.scripts.migrate).toBe("node dist/migrate.js");
+		expect(pkg.scripts.build).toMatch(
+			/^esbuild server\.ts migrate\.ts --bundle /,
+		);
+		expect(pkg.scripts.build).toContain("--packages=external");
+		expect(pkg.scripts.build).toContain("--outdir=dist");
 	});
 
 	// npm runs scripts with sh, which has no globstar: an unquoted api/**/*.ts

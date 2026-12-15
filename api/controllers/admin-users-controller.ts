@@ -63,6 +63,16 @@ export class AdminUsersController {
 		}
 	}
 
+	// The admin header shows the name. The token holds only the username, so
+	// the name comes from the admin that verifyAdminRequest already read.
+	async getCurrentAdmin(req: Request, res: Response) {
+		const admin = await verifyAdminRequest(req.headers.authorization);
+		if (!admin.ok) {
+			return res.status(admin.status).json({ message: admin.message });
+		}
+		return res.status(200).json({ payload: admin.admin });
+	}
+
 	async createAdminUser(req: Request, res: Response) {
 		// The owner decided on 2026-12-09 that only an admin creates another
 		// admin. An open sign-up gave any person the admin role.

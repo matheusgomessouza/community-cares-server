@@ -42,7 +42,10 @@ describe("verifyAdminRequest", () => {
 	beforeEach(() => {
 		hoisted.findByUsername.mockReset();
 		hoisted.findByUsername.mockResolvedValue({
+			name: "Ana Admin",
 			username: "admin",
+			email: "ana@example.com",
+			password: "argon2-hash",
 			passwordChangedAt: null,
 		});
 	});
@@ -71,6 +74,7 @@ describe("verifyAdminRequest", () => {
 	it("accepts a token with the password version of the last reset", async () => {
 		const changedAt = new Date("2026-12-11T12:00:00.900Z");
 		hoisted.findByUsername.mockResolvedValue({
+			name: "Ana Admin",
 			username: "admin",
 			passwordChangedAt: changedAt,
 		});
@@ -83,6 +87,7 @@ describe("verifyAdminRequest", () => {
 
 		expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
 			ok: true,
+			admin: { name: "Ana Admin", username: "admin" },
 		});
 	});
 
@@ -154,6 +159,7 @@ describe("verifyAdminRequest", () => {
 		const token = await sign({ sub: "admin", role: "admin" });
 		expect(await verifyAdminRequest(`Bearer ${token}`)).toEqual({
 			ok: true,
+			admin: { name: "Ana Admin", username: "admin" },
 		});
 	});
 

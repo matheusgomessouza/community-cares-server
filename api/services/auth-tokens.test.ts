@@ -7,6 +7,7 @@ vi.mock("env.js", () => ({ envs: {} }));
 vi.mock("api/repositories/admin-users-repository.js", () => ({
 	AdminUsersRepository: class {
 		findByUsername = async (username: string) => ({
+			name: "Ana Admin",
 			username,
 			passwordChangedAt: null,
 		});
@@ -101,6 +102,7 @@ describe("access and refresh tokens that share one key", () => {
 		});
 		expect(await verifyAdminRequest(`Bearer ${access}`)).toEqual({
 			ok: true,
+			admin: { name: "Ana Admin", username: "admin" },
 		});
 	});
 

@@ -837,6 +837,41 @@ describe("PATCH /locations", () => {
 	});
 });
 
+describe("GET /admin-users/me", () => {
+	it("returns 401 without a token", async () => {
+		const res = await request(app).get("/admin-users/me");
+		expect(res.status).toBe(401);
+	});
+
+	it("returns 403 for a valid token of an app user", async () => {
+		hoisted.jwtVerify.mockResolvedValue(userToken);
+		const res = await request(app)
+			.get("/admin-users/me")
+			.set("Authorization", "Bearer user-token__.e30.sig");
+		expect(res.status).toBe(403);
+	});
+
+	it("returns only the name and the username of the admin of the token", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.findUnique.mockResolvedValue({
+			id: 1,
+			name: "Ana Admin",
+			username: "admin",
+			email: "ana@example.com",
+			password: "argon2-hash",
+			passwordChangedAt: null,
+		});
+		const res = await request(app)
+			.get("/admin-users/me")
+			.set("Authorization", "Bearer admin-token_.e30.sig");
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({
+			payload: { name: "Ana Admin", username: "admin" },
+		});
+		expect(res.headers["cache-control"]).toContain("no-store");
+	});
+});
+
 describe("GET /pending-locations", () => {
 	it("returns 401 without a token", async () => {
 		const res = await request(app).get("/pending-locations");

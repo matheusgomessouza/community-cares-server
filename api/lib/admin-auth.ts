@@ -4,7 +4,7 @@ import { matchesPasswordVersion } from "api/lib/password-version.js";
 import { AdminUsersRepository } from "api/repositories/admin-users-repository.js";
 
 export type AdminCheck =
-	| { ok: true }
+	| { ok: true; admin: { name: string; username: string } }
 	| { ok: false; status: 401 | 403; message: string };
 
 /**
@@ -52,5 +52,5 @@ export async function verifyAdminRequest(
 		return { ok: false, status: 401, message: "Unauthorized" };
 	}
 
-	return { ok: true };
+	return { ok: true, admin: { name: admin.name, username: admin.username } };
 }

@@ -90,4 +90,27 @@ router.post(
 	}),
 );
 
+/**
+ * @swagger
+ * /admin-users/me:
+ *   get:
+ *     summary: Return the name and the username of the admin of the token.
+ *     tags: [Admin]
+ *     security:
+ *       - BearerAuth: []
+ *     responses:
+ *       200:
+ *         description: The name and the username of the admin
+ *       401:
+ *         description: Missing, expired or invalid access token
+ *       403:
+ *         description: The access token has no admin role
+ */
+router.get(
+	"/me",
+	asyncHandler(async (req: Request, res: Response) => {
+		await adminUsersController.getCurrentAdmin(req, res);
+	}),
+);
+
 export default router;

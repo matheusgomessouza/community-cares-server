@@ -35,13 +35,14 @@ export class AdminUsersRepository {
 		email: string,
 		hashedPassword: string,
 	) {
-		await prisma.adminUser.create({
+		return await prisma.adminUser.create({
 			data: {
 				name,
 				username,
 				email,
 				password: hashedPassword,
 			},
+			select: { id: true },
 		});
 	}
 }

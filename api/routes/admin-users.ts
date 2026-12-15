@@ -75,7 +75,7 @@ router.post(
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: The username is already in use
+ *         description: The body is not valid, or the username or the e-mail is already in use
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:

@@ -210,6 +210,7 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 		consume = hoisted.refreshConsume;
 		revoke = hoisted.refreshRevoke;
 	},
+	isAccountGone: (error: { code?: string }) => error?.code === "P2003",
 }));
 
 function prismaError(code: string) {
@@ -309,6 +310,8 @@ beforeEach(() => {
 	);
 	hoisted.adminUserFindMany.mockResolvedValue([]);
 	process.env.AUTH_SECRET_KEY = "test-secret";
+	hoisted.userUpsert.mockResolvedValue({ id: "account-1" });
+	hoisted.refreshSave.mockResolvedValue(undefined);
 	loggerErrorSpy = vi.spyOn(logger, "error").mockImplementation(() => {});
 });
 
@@ -487,7 +490,57 @@ describe("POST /authenticate", () => {
 			rankingEligibleOn: new Date("2027-01-04T00:00:00.000Z"),
 		});
 		expect(JSON.stringify(create)).not.toMatch(/Test User|testuser|test@/);
+		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+			"mock-refresh-token",
+			"github:12345",
+			"account-1",
+		);
 	});
+
+	it.each([
+		["the account was deleted during the sign-in", "P2003"],
+		["the database is down", "P1001"],
+	])(
+		"gives no tokens and logs only the error summary when %s",
+		async (_case, code) => {
+			(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
+				access_token: "token123",
+			});
+			hoisted.fetch.mockResolvedValue({
+				ok: true,
+				text: async () =>
+					JSON.stringify({ id: 12345, login: "testuser" }),
+			});
+			hoisted.refreshSave.mockRejectedValueOnce(
+				Object.assign(
+					new Error("Can't reach db.internal:5432 token123"),
+					{
+						name: "PrismaClientKnownRequestError",
+						code,
+					},
+				),
+			);
+
+			const res = await request(app)
+				.post("/users/authenticate/github")
+				.send({
+					code: "valid-code",
+					env: "mobile",
+					adult_confirmed: true,
+					adult_text_version: "2026-12-19",
+				});
+
+			expect(res.status).toBe(500);
+			expect(res.body).toEqual({ message: "Failed to save the session" });
+			expect(loggerErrorSpy).toHaveBeenCalledWith(
+				{ db: { name: "PrismaClientKnownRequestError", code } },
+				"Could not save the session",
+			);
+			expect(logText(loggerErrorSpy.mock.calls)).not.toMatch(
+				/db\.internal|token123/,
+			);
+		},
+	);
 
 	it("keeps the earlier ranking date when GitHub gives no created_at", async () => {
 		(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
@@ -741,6 +794,35 @@ describe("POST /authenticate-google", () => {
 			},
 		});
 		expect(exchangeCodeGoogle).toHaveBeenCalledWith("valid-code");
+		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+			"mock-refresh-token",
+			"google:123",
+			null,
+		);
+	});
+
+	it("logs only the error summary when the Google session save fails", async () => {
+		(exchangeCodeGoogle as unknown as MockInstance).mockResolvedValue({
+			access_token: "g-token",
+		});
+		hoisted.fetch.mockResolvedValue({
+			ok: true,
+			text: async () => JSON.stringify({ resourceName: "people/123" }),
+		});
+		hoisted.refreshSave.mockRejectedValueOnce(
+			Object.assign(new Error("Can't reach db.internal:5432"), {
+				name: "PrismaClientInitializationError",
+				errorCode: "P1001",
+			}),
+		);
+
+		const res = await request(app)
+			.post("/users/authenticate/google")
+			.send({ code: "valid-code" });
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({ message: "Failed to save the session" });
+		expect(logText(loggerErrorSpy.mock.calls)).not.toContain("db.internal");
 	});
 
 	it("returns 500 on exchange error", async () => {
@@ -1721,8 +1803,8 @@ describe("malformed cookies", () => {
 			provider: "github",
 		});
 		hoisted.refreshConsume
-			.mockResolvedValueOnce(true)
-			.mockResolvedValueOnce(false);
+			.mockResolvedValueOnce({ accountId: null })
+			.mockResolvedValueOnce(null);
 
 		const first = await request(app)
 			.post("/auth/refresh")
@@ -1743,7 +1825,72 @@ describe("malformed cookies", () => {
 		expect(hoisted.refreshSave).toHaveBeenCalledWith(
 			"mock-refresh-token",
 			"user-1",
+			null,
 		);
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh links the new session to the account of the old one", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
+		hoisted.refreshConsume.mockResolvedValueOnce({
+			accountId: "account-42",
+		});
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(200);
+		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+			"mock-refresh-token",
+			"github:42",
+			"account-42",
+		);
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh gives no tokens when DELETE /me removed the account during the refresh", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
+		hoisted.refreshConsume.mockResolvedValueOnce({
+			accountId: "account-42",
+		});
+		hoisted.refreshSave.mockRejectedValueOnce(
+			Object.assign(new Error("Foreign key constraint violated"), {
+				name: "PrismaClientKnownRequestError",
+				code: "P2003",
+			}),
+		);
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(401);
+		expect(res.body).toEqual({ message: "Refresh token revoked" });
+		hoisted.verifyRefreshToken.mockReset();
+	});
+
+	it("POST /auth/refresh gives no tokens and logs only the summary when the save fails", async () => {
+		hoisted.verifyRefreshToken.mockReset();
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
+		hoisted.refreshConsume.mockResolvedValueOnce({ accountId: null });
+		hoisted.refreshSave.mockRejectedValueOnce(
+			Object.assign(new Error("Can't reach db.internal:5432"), {
+				name: "PrismaClientInitializationError",
+				errorCode: "P1001",
+			}),
+		);
+
+		const res = await request(app)
+			.post("/auth/refresh")
+			.send({ refresh_token: "old.e30.sig" });
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({ message: "Server error" });
+		expect(res.body).not.toHaveProperty("access_token");
+		expect(logText(loggerErrorSpy.mock.calls)).not.toContain("db.internal");
 		hoisted.verifyRefreshToken.mockReset();
 	});
 
@@ -1802,7 +1949,7 @@ describe("malformed cookies", () => {
 			iat: 1,
 			exp: 2,
 		});
-		hoisted.refreshConsume.mockResolvedValueOnce(true);
+		hoisted.refreshConsume.mockResolvedValueOnce({ accountId: null });
 
 		const res = await request(app)
 			.post("/auth/refresh")
@@ -1815,6 +1962,7 @@ describe("malformed cookies", () => {
 		expect(hoisted.refreshSave).toHaveBeenCalledWith(
 			"mock-refresh-token",
 			"github:42",
+			null,
 		);
 		hoisted.verifyRefreshToken.mockReset();
 	});

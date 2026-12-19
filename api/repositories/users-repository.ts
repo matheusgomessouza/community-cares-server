@@ -33,7 +33,8 @@ export class UsersRepository {
 	}
 
 	// ADR-002: the account and its sessions go in 1 transaction, so a failure
-	// cannot leave a session that opens a deleted account.
+	// cannot leave a session that opens a deleted account. The subject also
+	// covers the web sessions of the same GitHub user, which have no userId.
 	async deleteAccount(userId: string, subject: string) {
 		await prisma.$transaction([
 			prisma.refreshToken.deleteMany({ where: { subject } }),

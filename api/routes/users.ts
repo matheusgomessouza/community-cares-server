@@ -1,11 +1,19 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
 import { noStore } from "api/lib/no-store.js";
+import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
 import { UsersController } from "../controllers/users-controller.js";
 
 const router = express.Router();
 router.use(noStore);
 const usersController = new UsersController();
+
+// Each sign-in calls the provider and stores a session for 30 days.
+const signInLimiter = createRateLimiter({
+	windowMs: 60 * 1000,
+	limit: 20,
+	skip: skipInTests,
+});
 
 /**
  * @swagger
@@ -27,6 +35,7 @@ const usersController = new UsersController();
  */
 router.post(
 	"/authenticate/github",
+	signInLimiter,
 	asyncHandler(async (req: Request, res: Response) => {
 		await usersController.authenticateWithGitHub(req, res);
 	}),
@@ -52,6 +61,7 @@ router.post(
  */
 router.post(
 	"/authenticate/google",
+	signInLimiter,
 	asyncHandler(async (req: Request, res: Response) => {
 		await usersController.authenticateWithGoogle(req, res);
 	}),

@@ -1,14 +1,19 @@
 import * as jose from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-type Row = { tokenHash: string; subject: string | null; expiresAt: Date };
+type Row = {
+	tokenHash: string;
+	subject: string | null;
+	expiresAt: Date;
+	userId: string | null;
+};
 type Where = {
 	tokenHash?: string;
 	subject?: string;
 	expiresAt?: { gt?: Date; lte?: Date };
 };
 
-// The fake applies the same filters as Postgres for the 3 calls that the
+// The fake applies the same filters as Postgres for the calls that the
 // repository makes. refresh-tokens-repository.db.test.ts runs them on a real
 // database.
 const hoisted = vi.hoisted(() => {
@@ -38,6 +43,9 @@ const hoisted = vi.hoisted(() => {
 		findUnique: vi.fn(
 			async ({ where }: { where: { tokenHash: string } }) =>
 				rows.get(where.tokenHash) ?? null,
+		),
+		findMany: vi.fn(async ({ where }: { where: Where }) =>
+			[...rows.values()].filter((row) => matches(row, where)),
 		),
 	};
 	return { rows, refreshToken };
@@ -109,10 +117,37 @@ describe("RefreshTokensRepository", () => {
 		const refresh = await token("user-a");
 		await repo.save(refresh, "user-a");
 
-		expect(await repo.consume(refresh)).toBe(true);
-		expect(await repo.consume(refresh)).toBe(false);
+		expect(await repo.consume(refresh)).toEqual({ accountId: null });
+		expect(await repo.consume(refresh)).toBeNull();
 		expect(await repo.isRevoked(refresh)).toBe(true);
-		expect(await repo.consume("unknown")).toBe(false);
+		expect(await repo.consume("unknown")).toBeNull();
+	});
+
+	it("gives the account of the consumed session, for the new session", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("github:42");
+		await repo.save(refresh, "github:42", "account-42");
+
+		expect(hoisted.rows.get(hashRefreshToken(refresh))?.userId).toBe(
+			"account-42",
+		);
+		expect(await repo.consume(refresh)).toEqual({
+			accountId: "account-42",
+		});
+	});
+
+	it("lists the sessions of 1 subject without the token", async () => {
+		const repo = new RefreshTokensRepository();
+		const mine = await token("github:42");
+		await repo.save(mine, "github:42", "account-42");
+		await repo.save(await token("github:7"), "github:7");
+
+		const sessions = await repo.listForSubject("github:42");
+
+		expect(sessions.map((row) => row.tokenHash)).toEqual([
+			hashRefreshToken(mine),
+		]);
+		expect(JSON.stringify(sessions)).not.toContain(mine);
 	});
 
 	it("does not give an expired token to a refresh", async () => {
@@ -123,7 +158,7 @@ describe("RefreshTokensRepository", () => {
 
 		vi.setSystemTime(new Date("2026-12-10T13:00:01Z"));
 
-		expect(await repo.consume(refresh)).toBe(false);
+		expect(await repo.consume(refresh)).toBeNull();
 	});
 
 	it("does not store a token without exp", async () => {
@@ -136,7 +171,7 @@ describe("RefreshTokensRepository", () => {
 		await repo.save("not-a-jwt", "user-a");
 
 		expect(hoisted.refreshToken.create).not.toHaveBeenCalled();
-		expect(await repo.consume(noExp)).toBe(false);
+		expect(await repo.consume(noExp)).toBeNull();
 	});
 
 	it("does not store a token that logout sends", async () => {

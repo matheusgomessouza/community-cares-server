@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import * as jose from "jose";
 import { PrismaClient } from "@prisma/client";
+import { prismaErrorCode } from "api/lib/db-error.js";
 
 const prisma = new PrismaClient();
 
@@ -19,8 +20,17 @@ function expiresAt(token: string): Date | undefined {
 	}
 }
 
+export function isAccountGone(error: unknown) {
+	return prismaErrorCode(error) === "P2003";
+}
+
+export type ConsumedToken = { accountId: string | null };
+
 export class RefreshTokensRepository {
-	async save(token: string, userId?: string) {
+	// accountId links the session to a mobile account. When DELETE /me runs
+	// first, Postgres refuses the insert with P2003 (isAccountGone); when the
+	// insert runs first, the cascade of the deletion removes the row.
+	async save(token: string, subject?: string, accountId?: string | null) {
 		const expiry = expiresAt(token);
 		// createRefreshToken always sets exp. A row without an expiry would
 		// be a session that never ends, so a token without exp is not stored
@@ -33,8 +43,9 @@ export class RefreshTokensRepository {
 		await prisma.refreshToken.create({
 			data: {
 				tokenHash: hashRefreshToken(token),
-				subject: userId ?? null,
+				subject: subject ?? null,
 				expiresAt: expiry,
+				userId: accountId ?? null,
 			},
 		});
 	}
@@ -47,14 +58,28 @@ export class RefreshTokensRepository {
 
 	// 1 DELETE decides the race: when 2 refreshes send the same token at the
 	// same time, Postgres gives the row to 1 of them and count 0 to the other.
-	async consume(token: string) {
-		const { count } = await prisma.refreshToken.deleteMany({
-			where: {
-				tokenHash: hashRefreshToken(token),
-				expiresAt: { gt: new Date() },
-			},
+	// The read before it only gives the account of the row; a row never
+	// changes its account, so the read cannot give the wrong one.
+	async consume(token: string): Promise<ConsumedToken | null> {
+		const tokenHash = hashRefreshToken(token);
+		const row = await prisma.refreshToken.findUnique({
+			where: { tokenHash },
+			select: { userId: true },
 		});
-		return count === 1;
+		if (!row) return null;
+
+		const { count } = await prisma.refreshToken.deleteMany({
+			where: { tokenHash, expiresAt: { gt: new Date() } },
+		});
+		return count === 1 ? { accountId: row.userId } : null;
+	}
+
+	async listForSubject(subject: string) {
+		return await prisma.refreshToken.findMany({
+			where: { subject },
+			select: { tokenHash: true, expiresAt: true },
+			orderBy: { expiresAt: "asc" },
+		});
 	}
 
 	async isRevoked(token: string) {

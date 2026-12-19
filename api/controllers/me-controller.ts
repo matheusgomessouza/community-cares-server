@@ -4,6 +4,7 @@ import { isoDate } from "api/lib/brt-date.js";
 import { verifyUserRequest } from "api/lib/user-auth.js";
 import { dbErrorSummary } from "api/lib/db-error.js";
 import { UsersRepository } from "api/repositories/users-repository.js";
+import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
 
 export class MeController {
 	// ADR-002: this answer is the access and portability copy of everything
@@ -14,7 +15,25 @@ export class MeController {
 		if (!check.ok) return res.status(check.status).json(check.body);
 
 		const { user } = check;
+		let sessions;
+		try {
+			sessions = await new RefreshTokensRepository().listForSubject(
+				check.subject,
+			);
+		} catch (error) {
+			logger.error({ db: dbErrorSummary(error) }, "GET /me failed");
+			return res.status(500).json({
+				message: "Error: Could not read the account, please try again.",
+			});
+		}
+
 		return res.status(200).json({
+			// tokenHash is the stored value: a SHA-256 of the refresh token,
+			// which no route accepts in place of the token.
+			sessions: sessions.map((session) => ({
+				tokenHash: session.tokenHash,
+				expiresAt: session.expiresAt.toISOString(),
+			})),
 			account: {
 				provider: user.provider,
 				providerUserId: user.providerUserId,

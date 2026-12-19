@@ -17,6 +17,7 @@ const hoisted = vi.hoisted(() => {
 		userFindUnique: vi.fn(),
 		userDeleteMany: vi.fn(),
 		refreshDeleteMany: vi.fn(),
+		refreshFindMany: vi.fn(),
 		transaction: vi.fn(async (operations: Promise<unknown>[]) =>
 			Promise.all(operations),
 		),
@@ -49,7 +50,10 @@ vi.mock("@prisma/client", () => ({
 			findUnique: hoisted.userFindUnique,
 			deleteMany: hoisted.userDeleteMany,
 		};
-		refreshToken = { deleteMany: hoisted.refreshDeleteMany };
+		refreshToken = {
+			deleteMany: hoisted.refreshDeleteMany,
+			findMany: hoisted.refreshFindMany,
+		};
 		$transaction = hoisted.transaction;
 	},
 }));
@@ -86,6 +90,12 @@ beforeEach(() => {
 	);
 	hoisted.userDeleteMany.mockResolvedValue({ count: 1 });
 	hoisted.refreshDeleteMany.mockResolvedValue({ count: 2 });
+	hoisted.refreshFindMany.mockResolvedValue([
+		{
+			tokenHash: "a".repeat(64),
+			expiresAt: new Date("2027-01-18T12:00:00.000Z"),
+		},
+	]);
 });
 
 afterEach(() => {
@@ -108,6 +118,12 @@ describe("GET /me", () => {
 		expect(res.status).toBe(200);
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(res.body).toEqual({
+			sessions: [
+				{
+					tokenHash: "a".repeat(64),
+					expiresAt: "2027-01-18T12:00:00.000Z",
+				},
+			],
 			account: {
 				provider: "github",
 				providerUserId: "12345",
@@ -116,6 +132,34 @@ describe("GET /me", () => {
 				rankingEligibleOn: "2027-01-04",
 			},
 		});
+		expect(hoisted.refreshFindMany).toHaveBeenCalledWith({
+			where: { subject: "github:12345" },
+			select: { tokenHash: true, expiresAt: true },
+			orderBy: { expiresAt: "asc" },
+		});
+	});
+
+	it("returns a fixed message when the sessions cannot be read", async () => {
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+		hoisted.refreshFindMany.mockRejectedValueOnce(
+			Object.assign(new Error("Can't reach db.internal:5432"), {
+				name: "PrismaClientInitializationError",
+				errorCode: "P1001",
+			}),
+		);
+
+		const res = await request(app)
+			.get("/me")
+			.set("Authorization", await bearer({ sub: "github:12345" }));
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({
+			message: "Error: Could not read the account, please try again.",
+		});
+		expect(error).toHaveBeenCalledWith(
+			{ db: { name: "PrismaClientInitializationError", code: "P1001" } },
+			"GET /me failed",
+		);
 	});
 
 	it("refuses a request without a valid access token", async () => {

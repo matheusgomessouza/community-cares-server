@@ -8,7 +8,11 @@ import {
 	setRefreshCookie,
 	clearRefreshCookie,
 } from "api/services/auth-tokens.js";
-import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { dbErrorSummary } from "api/lib/db-error.js";
+import {
+	RefreshTokensRepository,
+	isAccountGone,
+} from "api/repositories/refresh-tokens-repository.js";
 
 // The new tokens get only the profile of the GitHub or Google sign-in. Before,
 // they got only sub and role, so /auth/me lost the name after the 1st refresh.
@@ -82,7 +86,8 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
-		if (!(await repo.consume(token))) {
+		const consumed = await repo.consume(token);
+		if (!consumed) {
 			return res.status(401).json({ message: "Refresh token revoked" });
 		}
 
@@ -90,7 +95,21 @@ export class RefreshTokenController {
 		const accessToken = await createAccessToken(claims);
 		const newRefreshToken = await createRefreshToken(claims);
 
-		await repo.save(newRefreshToken, payload.sub);
+		try {
+			await repo.save(newRefreshToken, payload.sub, consumed.accountId);
+		} catch (error) {
+			// DELETE /me ran during this refresh: the account is gone.
+			if (isAccountGone(error)) {
+				return res
+					.status(401)
+					.json({ message: "Refresh token revoked" });
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"Could not save the refresh token",
+			);
+			return res.status(500).json({ message: "Server error" });
+		}
 
 		if (cookieToken) {
 			setRefreshCookie(res, newRefreshToken);

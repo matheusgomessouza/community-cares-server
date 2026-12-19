@@ -74,6 +74,7 @@ model User {
   // GitHub account creation + 30 days. The ranking (ADR-002) refuses younger
   // accounts, and the server keeps only this date, not the creation date.
   rankingEligibleOn DateTime? @db.Date
+  refreshTokens     RefreshToken[]
 
   @@unique([provider, providerUserId])
 }
@@ -85,7 +86,14 @@ model RefreshToken {
   tokenHash String   @id
   subject   String?
   expiresAt DateTime
+  // Set when the subject has a mobile account. The foreign key, not a read
+  // before the insert, stops a refresh that runs with DELETE /me from
+  // saving a session for the deleted account: Postgres refuses the insert or
+  // the cascade removes it. The web sessions of other subjects have no row.
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([subject])
   @@index([expiresAt])
+  @@index([userId])
 }

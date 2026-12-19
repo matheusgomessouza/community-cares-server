@@ -149,6 +149,31 @@ export class UsersController {
 		};
 	}
 
+	// The catch of the sign-in logs the whole error. A Prisma error can quote
+	// the host and the query, so the session save logs only its summary.
+	private async saveSession(
+		res: Response,
+		refreshToken: string,
+		subject: string,
+		accountId: string | null = null,
+	) {
+		try {
+			await new RefreshTokensRepository().save(
+				refreshToken,
+				subject,
+				accountId,
+			);
+			return true;
+		} catch (err) {
+			logger.error(
+				{ db: dbErrorSummary(err) },
+				"Could not save the session",
+			);
+			res.status(500).json({ message: "Failed to save the session" });
+			return false;
+		}
+	}
+
 	async authenticateWithGitHub(req: Request, res: Response) {
 		const {
 			code,
@@ -210,15 +235,17 @@ export class UsersController {
 					.json({ message: "Failed to fetch GitHub profile" });
 			}
 
+			let accountId: string | null = null;
 			if (isMobile) {
 				try {
-					await new UsersRepository().recordSignIn({
+					const account = await new UsersRepository().recordSignIn({
 						provider: "github",
 						providerUserId: profile.providerId,
 						adultConfirmedOn: brtDate(),
 						adultTextVersion: adult_text_version,
 						rankingEligibleOn: rankingEligibleOn(profile.createdAt),
 					});
+					accountId = account.id;
 				} catch (err) {
 					logger.error(
 						{ db: dbErrorSummary(err) },
@@ -242,8 +269,16 @@ export class UsersController {
 			const accessToken = await createAccessToken(userPayload);
 			const refreshToken = await createRefreshToken(userPayload);
 
-			const repo = new RefreshTokensRepository();
-			await repo.save(refreshToken, userPayload.sub);
+			if (
+				!(await this.saveSession(
+					res,
+					refreshToken,
+					userPayload.sub,
+					accountId,
+				))
+			) {
+				return;
+			}
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);
@@ -385,8 +420,9 @@ export class UsersController {
 			const accessToken = await createAccessToken(userPayload);
 			const refreshToken = await createRefreshToken(userPayload);
 
-			const repo = new RefreshTokensRepository();
-			await repo.save(refreshToken, userPayload.sub);
+			if (!(await this.saveSession(res, refreshToken, userPayload.sub))) {
+				return;
+			}
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);

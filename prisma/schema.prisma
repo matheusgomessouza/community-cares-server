@@ -61,3 +61,31 @@ model AdminPasswordResetToken {
   @@index([adminUserId])
   @@index([expiresAt])
 }
+
+// A person who signed in to the mobile app. ADR-002 limits the record to the
+// provider user id and the 18+ confirmation; the name, e-mail and avatar stay
+// in the session token and never reach this table.
+model User {
+  id                String    @id @default(cuid())
+  provider          String
+  providerUserId    String
+  adultConfirmedOn  DateTime  @db.Date
+  adultTextVersion  String
+  // GitHub account creation + 30 days. The ranking (ADR-002) refuses younger
+  // accounts, and the server keeps only this date, not the creation date.
+  rankingEligibleOn DateTime? @db.Date
+
+  @@unique([provider, providerUserId])
+}
+
+// Only the SHA-256 of the token is stored: a read of this table gives no
+// usable session. Render's free plan stops the process when idle, so the old
+// in-memory store signed every user out after each pause.
+model RefreshToken {
+  tokenHash String   @id
+  subject   String?
+  expiresAt DateTime
+
+  @@index([subject])
+  @@index([expiresAt])
+}

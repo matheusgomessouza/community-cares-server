@@ -1,23 +1,19 @@
+import { createHash } from "node:crypto";
 import * as jose from "jose";
+import { PrismaClient } from "@prisma/client";
 
-type Stored = {
-	userId?: string;
-	expiresAt?: number;
-};
+const prisma = new PrismaClient();
 
-/**
- * Only sessions that a sign-in or a refresh created enter the map. A token
- * that is not in the map reads as revoked, so revoke deletes the entry.
- * Before, logout stored any string that a client sent, with no limit.
- */
-const store = new Map<string, Stored>();
+export function hashRefreshToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
 
-function expiresAtMs(token: string): number | undefined {
+function expiresAt(token: string): Date | undefined {
 	try {
 		const { exp } = jose.decodeJwt(token);
-		// exp is in seconds and Date.now() is in milliseconds. The store kept
-		// the seconds, so the second refresh of a session got 401.
-		return typeof exp === "number" ? exp * 1000 : undefined;
+		// exp is in seconds and Date.now() is in milliseconds. The old store
+		// kept the seconds, so the second refresh of a session got 401.
+		return typeof exp === "number" ? new Date(exp * 1000) : undefined;
 	} catch {
 		return undefined;
 	}
@@ -25,47 +21,55 @@ function expiresAtMs(token: string): number | undefined {
 
 export class RefreshTokensRepository {
 	async save(token: string, userId?: string) {
-		const now = Date.now();
-		for (const [key, item] of store) {
-			if (item.expiresAt !== undefined && item.expiresAt <= now) {
-				store.delete(key);
-			}
-		}
+		const expiry = expiresAt(token);
+		// createRefreshToken always sets exp. A row without an expiry would
+		// be a session that never ends, so a token without exp is not stored
+		// and the next refresh refuses it.
+		if (!expiry) return;
 
-		store.set(token, { userId, expiresAt: expiresAtMs(token) });
+		await prisma.refreshToken.deleteMany({
+			where: { expiresAt: { lte: new Date() } },
+		});
+		await prisma.refreshToken.create({
+			data: {
+				tokenHash: hashRefreshToken(token),
+				subject: userId ?? null,
+				expiresAt: expiry,
+			},
+		});
 	}
 
 	async revoke(token: string) {
-		store.delete(token);
+		await prisma.refreshToken.deleteMany({
+			where: { tokenHash: hashRefreshToken(token) },
+		});
 	}
 
-	/**
-	 * Reads and deletes in 1 synchronous step. With isRevoked and then revoke,
-	 * 2 refreshes of one token could both pass the read and both get a new
-	 * session.
-	 */
+	// 1 DELETE decides the race: when 2 refreshes send the same token at the
+	// same time, Postgres gives the row to 1 of them and count 0 to the other.
 	async consume(token: string) {
-		const item = store.get(token);
-		store.delete(token);
-		return (
-			item !== undefined &&
-			(item.expiresAt === undefined || Date.now() < item.expiresAt)
-		);
+		const { count } = await prisma.refreshToken.deleteMany({
+			where: {
+				tokenHash: hashRefreshToken(token),
+				expiresAt: { gt: new Date() },
+			},
+		});
+		return count === 1;
 	}
 
 	async isRevoked(token: string) {
-		const item = store.get(token);
+		const item = await prisma.refreshToken.findUnique({
+			where: { tokenHash: hashRefreshToken(token) },
+		});
 		if (!item) return true;
-		if (item.expiresAt !== undefined && Date.now() >= item.expiresAt) {
-			store.delete(token);
+		if (Date.now() >= item.expiresAt.getTime()) {
+			await this.revoke(token);
 			return true;
 		}
 		return false;
 	}
 
 	async revokeAllForUser(userId: string) {
-		for (const [key, item] of store) {
-			if (item.userId === userId) store.delete(key);
-		}
+		await prisma.refreshToken.deleteMany({ where: { subject: userId } });
 	}
 }

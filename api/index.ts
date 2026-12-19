@@ -15,6 +15,7 @@ import locationsRouter from "api/routes/locations.js";
 import pendingLocationsRouter from "api/routes/pending-locations.js";
 import authRouter from "api/routes/auth.js";
 import uploadsRouter from "api/routes/uploads.js";
+import meRouter from "api/routes/me.js";
 import { corsOptions } from "api/lib/allowed-origins.js";
 import { setMailTransport } from "api/lib/mailer.js";
 import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
@@ -214,6 +215,7 @@ app.use("/admin-users", adminUsersRouter);
 app.use("/locations", locationsRouter);
 app.use("/pending-locations", pendingLocationsRouter);
 app.use("/uploads", uploadsRouter);
+app.use("/me", meRouter);
 
 /**
  * @swagger

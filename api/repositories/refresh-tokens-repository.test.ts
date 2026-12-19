@@ -1,24 +1,93 @@
 import * as jose from "jose";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RefreshTokensRepository } from "./refresh-tokens-repository.js";
+type Row = { tokenHash: string; subject: string | null; expiresAt: Date };
+type Where = {
+	tokenHash?: string;
+	subject?: string;
+	expiresAt?: { gt?: Date; lte?: Date };
+};
+
+// The fake applies the same filters as Postgres for the 3 calls that the
+// repository makes. refresh-tokens-repository.db.test.ts runs them on a real
+// database.
+const hoisted = vi.hoisted(() => {
+	const rows = new Map<string, Row>();
+	const matches = (row: Row, where: Where) =>
+		(where.tokenHash === undefined || row.tokenHash === where.tokenHash) &&
+		(where.subject === undefined || row.subject === where.subject) &&
+		(where.expiresAt?.gt === undefined ||
+			row.expiresAt > where.expiresAt.gt) &&
+		(where.expiresAt?.lte === undefined ||
+			row.expiresAt <= where.expiresAt.lte);
+	const refreshToken = {
+		create: vi.fn(async ({ data }: { data: Row }) => {
+			rows.set(data.tokenHash, { ...data });
+			return data;
+		}),
+		deleteMany: vi.fn(async ({ where }: { where: Where }) => {
+			let count = 0;
+			for (const [key, row] of rows) {
+				if (matches(row, where)) {
+					rows.delete(key);
+					count++;
+				}
+			}
+			return { count };
+		}),
+		findUnique: vi.fn(
+			async ({ where }: { where: { tokenHash: string } }) =>
+				rows.get(where.tokenHash) ?? null,
+		),
+	};
+	return { rows, refreshToken };
+});
+
+vi.mock("@prisma/client", () => ({
+	PrismaClient: class {
+		refreshToken = hoisted.refreshToken;
+	},
+}));
+
+import {
+	RefreshTokensRepository,
+	hashRefreshToken,
+} from "./refresh-tokens-repository.js";
 
 const secret = new TextEncoder().encode("refresh-store-test-secret");
 
 async function token(sub: string, expiresIn = "30d") {
 	return new jose.SignJWT({ sub })
 		.setProtectedHeader({ alg: "HS256", typ: "refresh+jwt" })
+		.setJti(crypto.randomUUID())
 		.setIssuedAt()
 		.setExpirationTime(expiresIn)
 		.sign(secret);
 }
 
+beforeEach(() => {
+	hoisted.rows.clear();
+	vi.clearAllMocks();
+});
+
 afterEach(() => {
 	vi.useRealTimers();
-	vi.restoreAllMocks();
 });
 
 describe("RefreshTokensRepository", () => {
+	it("stores the SHA-256 of the token and never the token", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("github:1");
+
+		await repo.save(refresh, "github:1");
+
+		const [row] = [...hoisted.rows.values()];
+		expect(row.tokenHash).toBe(hashRefreshToken(refresh));
+		expect(row.tokenHash).toMatch(/^[0-9a-f]{64}$/);
+		expect(JSON.stringify(row)).not.toContain(refresh);
+		expect(row.subject).toBe("github:1");
+	});
+
 	it("keeps a saved token valid until its exp", async () => {
 		vi.useFakeTimers({ now: new Date("2026-12-10T12:00:00Z") });
 		const repo = new RefreshTokensRepository();
@@ -40,12 +109,8 @@ describe("RefreshTokensRepository", () => {
 		const refresh = await token("user-a");
 		await repo.save(refresh, "user-a");
 
-		const results = await Promise.all([
-			repo.consume(refresh),
-			repo.consume(refresh),
-		]);
-
-		expect(results).toEqual([true, false]);
+		expect(await repo.consume(refresh)).toBe(true);
+		expect(await repo.consume(refresh)).toBe(false);
 		expect(await repo.isRevoked(refresh)).toBe(true);
 		expect(await repo.consume("unknown")).toBe(false);
 	});
@@ -61,13 +126,26 @@ describe("RefreshTokensRepository", () => {
 		expect(await repo.consume(refresh)).toBe(false);
 	});
 
+	it("does not store a token without exp", async () => {
+		const repo = new RefreshTokensRepository();
+		const noExp = await new jose.SignJWT({ sub: "user-a" })
+			.setProtectedHeader({ alg: "HS256", typ: "refresh+jwt" })
+			.sign(secret);
+
+		await repo.save(noExp, "user-a");
+		await repo.save("not-a-jwt", "user-a");
+
+		expect(hoisted.refreshToken.create).not.toHaveBeenCalled();
+		expect(await repo.consume(noExp)).toBe(false);
+	});
+
 	it("does not store a token that logout sends", async () => {
 		const repo = new RefreshTokensRepository();
-		const set = vi.spyOn(Map.prototype, "set");
 
 		await repo.revoke("x".repeat(100_000));
 
-		expect(set).not.toHaveBeenCalled();
+		expect(hoisted.refreshToken.create).not.toHaveBeenCalled();
+		expect(hoisted.rows.size).toBe(0);
 		expect(await repo.isRevoked("x".repeat(100_000))).toBe(true);
 	});
 
@@ -103,10 +181,10 @@ describe("RefreshTokensRepository", () => {
 		const old = await token("user-e", "1m");
 		await repo.save(old, "user-e");
 		vi.setSystemTime(new Date("2026-12-10T12:02:00Z"));
-		const remove = vi.spyOn(Map.prototype, "delete");
 
 		await repo.save(await token("user-f"), "user-f");
 
-		expect(remove).toHaveBeenCalledWith(old);
+		expect(hoisted.rows.has(hashRefreshToken(old))).toBe(false);
+		expect(hoisted.rows.size).toBe(1);
 	});
 });

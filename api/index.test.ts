@@ -88,6 +88,7 @@ const hoisted = vi.hoisted(() => ({
 	validateGithubToken: vi.fn(),
 	validateGoogleToken: vi.fn(),
 	verifyRefreshToken: vi.fn(),
+	userUpsert: vi.fn(),
 }));
 
 vi.mock("env.js", () => ({
@@ -164,6 +165,7 @@ vi.mock("@prisma/client", () => {
 				create: pendingCreate,
 				delete: pendingDelete,
 			};
+			user = { upsert: hoisted.userUpsert };
 			// A separate tx client proves that the approval writes through the
 			// transaction and not through the plain client.
 			$transaction = (fn: (tx: unknown) => unknown) =>
@@ -392,9 +394,12 @@ describe("POST /authenticate", () => {
 				}),
 		});
 
-		const res = await request(app)
-			.post("/users/authenticate/github")
-			.send({ code: "valid-code", env: "dev" });
+		const res = await request(app).post("/users/authenticate/github").send({
+			code: "valid-code",
+			env: "dev",
+			adult_confirmed: true,
+			adult_text_version: "2026-12-19",
+		});
 
 		expect(res.status).toBe(200);
 		expect(res.headers["cache-control"]).toBe("no-store");
@@ -412,14 +417,151 @@ describe("POST /authenticate", () => {
 		);
 	});
 
+	it("refuses a mobile sign-in without the 18+ confirmation", async () => {
+		for (const body of [
+			{},
+			{ adult_confirmed: false, adult_text_version: "2026-12-19" },
+			{ adult_confirmed: "true", adult_text_version: "2026-12-19" },
+			{ adult_confirmed: true },
+			{ adult_confirmed: true, adult_text_version: "1999-01-01" },
+		]) {
+			const res = await request(app)
+				.post("/users/authenticate/github")
+				.send({ code: "valid-code", env: "mobile", ...body });
+
+			expect(res.status).toBe(400);
+			expect(res.body.code).toBe("adult_confirmation_required");
+		}
+		// The code stays unused, so GitHub never gives a token for it.
+		expect(exchangeCodeGithub).not.toHaveBeenCalled();
+		expect(hoisted.userUpsert).not.toHaveBeenCalled();
+	});
+
+	it("records the mobile account with the Brazilian date and no profile data", async () => {
+		vi.useFakeTimers({
+			now: new Date("2026-12-20T01:30:00Z"),
+			toFake: ["Date"],
+		});
+		(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
+			access_token: "token123",
+		});
+		hoisted.fetch.mockResolvedValue({
+			ok: true,
+			text: async () =>
+				JSON.stringify({
+					id: 12345,
+					name: "Test User",
+					login: "testuser",
+					email: "test@example.com",
+					created_at: "2026-12-05T10:00:00Z",
+				}),
+		});
+
+		const res = await request(app).post("/users/authenticate/github").send({
+			code: "valid-code",
+			env: "mobile",
+			adult_confirmed: true,
+			adult_text_version: "2026-12-19",
+		});
+		vi.useRealTimers();
+
+		expect(res.status).toBe(200);
+		expect(hoisted.userUpsert).toHaveBeenCalledTimes(1);
+		const [{ where, create, update }] = hoisted.userUpsert.mock.calls[0];
+		expect(where).toEqual({
+			provider_providerUserId: {
+				provider: "github",
+				providerUserId: "12345",
+			},
+		});
+		expect(create).toEqual({
+			provider: "github",
+			providerUserId: "12345",
+			adultConfirmedOn: new Date("2026-12-19T00:00:00.000Z"),
+			adultTextVersion: "2026-12-19",
+			rankingEligibleOn: new Date("2027-01-04T00:00:00.000Z"),
+		});
+		expect(update).toEqual({
+			adultConfirmedOn: new Date("2026-12-19T00:00:00.000Z"),
+			adultTextVersion: "2026-12-19",
+			rankingEligibleOn: new Date("2027-01-04T00:00:00.000Z"),
+		});
+		expect(JSON.stringify(create)).not.toMatch(/Test User|testuser|test@/);
+	});
+
+	it("keeps the earlier ranking date when GitHub gives no created_at", async () => {
+		(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
+			access_token: "token123",
+		});
+		hoisted.fetch.mockResolvedValue({
+			ok: true,
+			text: async () => JSON.stringify({ id: 12345, login: "testuser" }),
+		});
+
+		const res = await request(app).post("/users/authenticate/github").send({
+			code: "valid-code",
+			env: "mobile",
+			adult_confirmed: true,
+			adult_text_version: "2026-12-19",
+		});
+
+		expect(res.status).toBe(200);
+		const [{ create, update }] = hoisted.userUpsert.mock.calls[0];
+		expect(create.rankingEligibleOn).toBeNull();
+		expect(update).not.toHaveProperty("rankingEligibleOn");
+	});
+
+	it("gives no tokens when the account cannot be saved", async () => {
+		(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
+			access_token: "token123",
+		});
+		hoisted.fetch.mockResolvedValue({
+			ok: true,
+			text: async () => JSON.stringify({ id: 12345, login: "testuser" }),
+		});
+		hoisted.userUpsert.mockRejectedValueOnce(databaseDown());
+
+		const res = await request(app).post("/users/authenticate/github").send({
+			code: "valid-code",
+			env: "mobile",
+			adult_confirmed: true,
+			adult_text_version: "2026-12-19",
+		});
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({ message: "Failed to save the account" });
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
+		expect(logText(loggerErrorSpy.mock.calls)).not.toContain("token123");
+	});
+
+	it("keeps the web sign-in without an account record", async () => {
+		(exchangeCodeGithub as unknown as MockInstance).mockResolvedValue({
+			access_token: "token123",
+		});
+		hoisted.fetch.mockResolvedValue({
+			ok: true,
+			text: async () => JSON.stringify({ id: 12345, login: "testuser" }),
+		});
+
+		const res = await request(app)
+			.post("/users/authenticate/github")
+			.send({ code: "valid-code", env: "web" });
+
+		expect(res.status).toBe(200);
+		expect(hoisted.userUpsert).not.toHaveBeenCalled();
+	});
+
 	it("returns 500 on exchange error", async () => {
 		(exchangeCodeGithub as unknown as MockInstance).mockRejectedValue(
 			new Error("boom"),
 		);
 
-		const res = await request(app)
-			.post("/users/authenticate/github")
-			.send({ code: "bad-code", env: "dev" });
+		const res = await request(app).post("/users/authenticate/github").send({
+			code: "bad-code",
+			env: "dev",
+			adult_confirmed: true,
+			adult_text_version: "2026-12-19",
+		});
 
 		expect(res.status).toBe(500);
 		expect(res.body).toEqual({

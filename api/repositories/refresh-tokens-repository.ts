@@ -1,71 +1,141 @@
+import { createHash } from "node:crypto";
 import * as jose from "jose";
+import { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import { prismaErrorCode } from "api/lib/db-error.js";
 
-type Stored = {
-	userId?: string;
-	expiresAt?: number;
-};
+const prisma = new PrismaClient();
 
-/**
- * Only sessions that a sign-in or a refresh created enter the map. A token
- * that is not in the map reads as revoked, so revoke deletes the entry.
- * Before, logout stored any string that a client sent, with no limit.
- */
-const store = new Map<string, Stored>();
+export function hashRefreshToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
 
-function expiresAtMs(token: string): number | undefined {
+function expiresAt(token: string): Date | undefined {
 	try {
 		const { exp } = jose.decodeJwt(token);
-		// exp is in seconds and Date.now() is in milliseconds. The store kept
-		// the seconds, so the second refresh of a session got 401.
-		return typeof exp === "number" ? exp * 1000 : undefined;
+		// exp is in seconds and Date.now() is in milliseconds. The old store
+		// kept the seconds, so the second refresh of a session got 401.
+		return typeof exp === "number" ? new Date(exp * 1000) : undefined;
 	} catch {
 		return undefined;
 	}
 }
 
-export class RefreshTokensRepository {
-	async save(token: string, userId?: string) {
-		const now = Date.now();
-		for (const [key, item] of store) {
-			if (item.expiresAt !== undefined && item.expiresAt <= now) {
-				store.delete(key);
-			}
-		}
+export function isAccountGone(error: unknown) {
+	return prismaErrorCode(error) === "P2003";
+}
 
-		store.set(token, { userId, expiresAt: expiresAtMs(token) });
+export type ConsumedToken = { accountId: string | null };
+
+// A refresh and DELETE /me of the same subject take this lock, so 1 of them
+// ends before the other starts. Without it, a refresh that deleted the old
+// row before DELETE /me could insert the new row after it. The web sessions
+// have no userId, so the foreign key cannot stop that insert.
+export async function lockSubject(
+	tx: Prisma.TransactionClient,
+	subject: string,
+) {
+	const key = BigInt.asIntN(
+		64,
+		BigInt(
+			`0x${createHash("sha256").update(subject).digest("hex").slice(0, 16)}`,
+		),
+	);
+	await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;
+}
+
+// Interactive transactions wait 2 s for a connection by default. 20
+// parallel refreshes of 1 subject wait for each other on the lock.
+export const LOCKED_TRANSACTION = { maxWait: 5000, timeout: 10000 };
+
+export class RefreshTokensRepository {
+	// accountId links the session to a mobile account. When DELETE /me runs
+	// first, Postgres refuses the insert with P2003 (isAccountGone); when the
+	// insert runs first, the cascade of the deletion removes the row.
+	async save(token: string, subject?: string, accountId?: string | null) {
+		const expiry = expiresAt(token);
+		// createRefreshToken always sets exp. A row without an expiry would
+		// be a session that never ends, so a token without exp is not stored
+		// and the next refresh refuses it.
+		if (!expiry) return;
+
+		await prisma.refreshToken.deleteMany({
+			where: { expiresAt: { lte: new Date() } },
+		});
+		await prisma.refreshToken.create({
+			data: {
+				tokenHash: hashRefreshToken(token),
+				subject: subject ?? null,
+				expiresAt: expiry,
+				userId: accountId ?? null,
+			},
+		});
 	}
 
 	async revoke(token: string) {
-		store.delete(token);
+		await prisma.refreshToken.deleteMany({
+			where: { tokenHash: hashRefreshToken(token) },
+		});
 	}
 
-	/**
-	 * Reads and deletes in 1 synchronous step. With isRevoked and then revoke,
-	 * 2 refreshes of one token could both pass the read and both get a new
-	 * session.
-	 */
-	async consume(token: string) {
-		const item = store.get(token);
-		store.delete(token);
-		return (
-			item !== undefined &&
-			(item.expiresAt === undefined || Date.now() < item.expiresAt)
-		);
+	// The old row goes and the new row comes in 1 transaction. When 2
+	// refreshes send the same token, the lock makes the second one find no
+	// row. A failure rolls back both steps, so the old token stays valid.
+	async rotate(
+		oldToken: string,
+		newToken: string,
+		subject: string,
+	): Promise<ConsumedToken | null> {
+		const expiry = expiresAt(newToken);
+		if (!expiry) return null;
+
+		return await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, subject);
+			const tokenHash = hashRefreshToken(oldToken);
+			const row = await tx.refreshToken.findUnique({
+				where: { tokenHash },
+				select: { userId: true, subject: true },
+			});
+			if (!row || row.subject !== subject) return null;
+
+			const { count } = await tx.refreshToken.deleteMany({
+				where: { tokenHash, expiresAt: { gt: new Date() } },
+			});
+			if (count !== 1) return null;
+
+			await tx.refreshToken.create({
+				data: {
+					tokenHash: hashRefreshToken(newToken),
+					subject,
+					expiresAt: expiry,
+					userId: row.userId,
+				},
+			});
+			return { accountId: row.userId };
+		}, LOCKED_TRANSACTION);
+	}
+
+	async listForSubject(subject: string) {
+		return await prisma.refreshToken.findMany({
+			where: { subject },
+			select: { tokenHash: true, expiresAt: true },
+			orderBy: { expiresAt: "asc" },
+		});
 	}
 
 	async isRevoked(token: string) {
-		const item = store.get(token);
+		const item = await prisma.refreshToken.findUnique({
+			where: { tokenHash: hashRefreshToken(token) },
+		});
 		if (!item) return true;
-		if (item.expiresAt !== undefined && Date.now() >= item.expiresAt) {
-			store.delete(token);
+		if (Date.now() >= item.expiresAt.getTime()) {
+			await this.revoke(token);
 			return true;
 		}
 		return false;
 	}
 
 	async revokeAllForUser(userId: string) {
-		for (const [key, item] of store) {
-			if (item.userId === userId) store.delete(key);
-		}
+		await prisma.refreshToken.deleteMany({ where: { subject: userId } });
 	}
 }

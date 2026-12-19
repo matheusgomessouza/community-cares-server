@@ -1,0 +1,297 @@
+import request from "supertest";
+import * as jose from "jose";
+import type { Express } from "express";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	it,
+	vi,
+} from "vitest";
+
+const hoisted = vi.hoisted(() => {
+	process.env.AUTH_SECRET_KEY = "test-secret";
+	const mocks = {
+		userFindUnique: vi.fn(),
+		userDeleteMany: vi.fn(),
+		refreshDeleteMany: vi.fn(),
+		refreshFindMany: vi.fn(),
+		executeRaw: vi.fn(async () => 1),
+	};
+	const tx = {
+		$executeRaw: mocks.executeRaw,
+		refreshToken: { deleteMany: mocks.refreshDeleteMany },
+		user: { deleteMany: mocks.userDeleteMany },
+	};
+	return {
+		...mocks,
+		transaction: vi.fn(
+			async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+		),
+	};
+});
+
+vi.mock("env.js", () => ({
+	envs: {
+		AUTH_SECRET_KEY: "test-secret",
+		REFRESH_SECRET_KEY: "test-refresh-secret",
+		DATABASE_URL: "postgres://test:test@localhost:5432/test",
+		GITHUB_CLIENT_ID: "test-client-id",
+		GITHUB_CLIENT_SECRET: "test-client-secret",
+		GOOGLE_CLIENT_ID: "test-google-id",
+		GOOGLE_REDIRECT_URI: "http://localhost:3000",
+		GOOGLE_SECRET: "test-google-secret",
+		FRONTEND_ORIGIN: "http://localhost:3000",
+		ADMIN_FRONTEND_URL: "http://localhost:3001",
+		AWS_REGION: "sa-east-1",
+		AWS_ACCESS_KEY_ID: "test-key-id",
+		AWS_SECRET_ACCESS_KEY: "test-secret",
+		S3_BUCKET: "test-bucket",
+		S3_PUBLIC_BASE_URL: "https://test-bucket.s3.sa-east-1.amazonaws.com",
+	},
+}));
+
+vi.mock("@prisma/client", () => ({
+	PrismaClient: class {
+		user = {
+			findUnique: hoisted.userFindUnique,
+			deleteMany: hoisted.userDeleteMany,
+		};
+		refreshToken = {
+			deleteMany: hoisted.refreshDeleteMany,
+			findMany: hoisted.refreshFindMany,
+		};
+		$transaction = hoisted.transaction;
+	},
+}));
+
+import { logger } from "api/lib/logger.js";
+import {
+	createAccessToken,
+	createRefreshToken,
+} from "api/services/auth-tokens.js";
+
+const account = {
+	id: "user-1",
+	provider: "github",
+	providerUserId: "12345",
+	adultConfirmedOn: new Date("2026-12-19T00:00:00.000Z"),
+	adultTextVersion: "2026-12-19",
+	rankingEligibleOn: new Date("2027-01-04T00:00:00.000Z"),
+};
+
+let app: Express;
+
+beforeAll(async () => {
+	app = (await import("./index.js")).app;
+});
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	hoisted.userFindUnique.mockImplementation(
+		async ({ where }: { where: { provider_providerUserId: object } }) =>
+			JSON.stringify(where.provider_providerUserId) ===
+			JSON.stringify({ provider: "github", providerUserId: "12345" })
+				? account
+				: null,
+	);
+	hoisted.userDeleteMany.mockResolvedValue({ count: 1 });
+	hoisted.refreshDeleteMany.mockResolvedValue({ count: 2 });
+	hoisted.refreshFindMany.mockResolvedValue([
+		{
+			tokenHash: "a".repeat(64),
+			expiresAt: new Date("2027-01-18T12:00:00.000Z"),
+		},
+	]);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+});
+
+async function bearer(payload: jose.JWTPayload) {
+	return `Bearer ${await createAccessToken(payload)}`;
+}
+
+describe("GET /me", () => {
+	it("returns the account record and no profile data", async () => {
+		const res = await request(app)
+			.get("/me")
+			.set(
+				"Authorization",
+				await bearer({ sub: "github:12345", name: "Test User" }),
+			);
+
+		expect(res.status).toBe(200);
+		expect(res.headers["cache-control"]).toBe("no-store");
+		expect(res.body).toEqual({
+			sessions: [
+				{
+					tokenHash: "a".repeat(64),
+					expiresAt: "2027-01-18T12:00:00.000Z",
+				},
+			],
+			account: {
+				provider: "github",
+				providerUserId: "12345",
+				adultConfirmedOn: "2026-12-19",
+				adultTextVersion: "2026-12-19",
+				rankingEligibleOn: "2027-01-04",
+			},
+		});
+		expect(hoisted.refreshFindMany).toHaveBeenCalledWith({
+			where: { subject: "github:12345" },
+			select: { tokenHash: true, expiresAt: true },
+			orderBy: { expiresAt: "asc" },
+		});
+	});
+
+	it("returns a fixed message when the sessions cannot be read", async () => {
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+		hoisted.refreshFindMany.mockRejectedValueOnce(
+			Object.assign(new Error("Can't reach db.internal:5432"), {
+				name: "PrismaClientInitializationError",
+				errorCode: "P1001",
+			}),
+		);
+
+		const res = await request(app)
+			.get("/me")
+			.set("Authorization", await bearer({ sub: "github:12345" }));
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({
+			message: "Error: Could not read the account, please try again.",
+		});
+		expect(error).toHaveBeenCalledWith(
+			{ db: { name: "PrismaClientInitializationError", code: "P1001" } },
+			"GET /me failed",
+		);
+	});
+
+	it("refuses a request without a valid access token", async () => {
+		const expired = await new jose.SignJWT({ sub: "github:12345" })
+			.setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+			.setIssuedAt(1_700_000_000)
+			.setExpirationTime(1_700_000_900)
+			.sign(new TextEncoder().encode("test-secret"));
+		const otherKey = await new jose.SignJWT({ sub: "github:12345" })
+			.setProtectedHeader({ alg: "HS256", typ: "at+jwt" })
+			.setExpirationTime("15m")
+			.sign(new TextEncoder().encode("another-secret"));
+
+		const sameKeyRefresh = await new jose.SignJWT({ sub: "github:12345" })
+			.setProtectedHeader({ alg: "HS256", typ: "refresh+jwt" })
+			.setExpirationTime("30d")
+			.sign(new TextEncoder().encode("test-secret"));
+
+		for (const authorization of [
+			undefined,
+			"Basic abc",
+			"Bearer not-a-jwt",
+			`Bearer ${expired}`,
+			`Bearer ${otherKey}`,
+			`Bearer ${await createRefreshToken({ sub: "github:12345" })}`,
+			// auth-tokens.ts signs refresh tokens with AUTH_SECRET_KEY when
+			// REFRESH_SECRET_KEY is not set. Only the typ header then keeps a
+			// 30-day refresh token from passing as an access token.
+			`Bearer ${sameKeyRefresh}`,
+		]) {
+			const call = request(app).get("/me");
+			if (authorization) call.set("Authorization", authorization);
+			const res = await call;
+
+			expect(res.status).toBe(401);
+		}
+		expect(hoisted.userFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("refuses an admin token even when its sub looks like a user", async () => {
+		const res = await request(app)
+			.get("/me")
+			.set(
+				"Authorization",
+				await bearer({ sub: "github:12345", role: "admin" }),
+			);
+
+		expect(res.status).toBe(401);
+		expect(hoisted.userFindUnique).not.toHaveBeenCalled();
+	});
+
+	it("asks for a new mobile sign-in when no account exists", async () => {
+		for (const sub of [
+			"github:999",
+			"google:12345",
+			"admin",
+			"github:1x",
+		]) {
+			const res = await request(app)
+				.get("/me")
+				.set("Authorization", await bearer({ sub }));
+
+			expect(res.status).toBe(403);
+			expect(res.body.code).toBe("adult_confirmation_required");
+		}
+	});
+});
+
+describe("DELETE /me", () => {
+	it("deletes the account and every session in 1 transaction", async () => {
+		const res = await request(app)
+			.delete("/me")
+			.set("Authorization", await bearer({ sub: "github:12345" }));
+
+		expect(res.status).toBe(204);
+		expect(hoisted.transaction).toHaveBeenCalledTimes(1);
+		expect(hoisted.refreshDeleteMany).toHaveBeenCalledWith({
+			where: { subject: "github:12345" },
+		});
+		expect(hoisted.userDeleteMany).toHaveBeenCalledWith({
+			where: { id: "user-1" },
+		});
+		// The lock of the subject comes first, so a refresh of the subject
+		// that already started ends before the deletion.
+		expect(hoisted.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+			hoisted.refreshDeleteMany.mock.invocationCallOrder[0],
+		);
+	});
+
+	it("deletes nothing for a request without an account", async () => {
+		const res = await request(app)
+			.delete("/me")
+			.set("Authorization", await bearer({ sub: "google:12345" }));
+
+		expect(res.status).toBe(403);
+		expect(hoisted.transaction).not.toHaveBeenCalled();
+	});
+
+	it("returns a fixed message and logs no token when the database fails", async () => {
+		const error = vi.spyOn(logger, "error").mockImplementation(() => {});
+		hoisted.transaction.mockRejectedValueOnce(
+			Object.assign(new Error("Can't reach database server"), {
+				name: "PrismaClientInitializationError",
+				errorCode: "P1001",
+			}),
+		);
+		const authorization = await bearer({ sub: "github:12345" });
+
+		const res = await request(app)
+			.delete("/me")
+			.set("Authorization", authorization);
+
+		expect(res.status).toBe(500);
+		expect(res.body).toEqual({
+			message: "Error: Could not delete the account, please try again.",
+		});
+		const logged = JSON.stringify(
+			error.mock.calls.map(([first]) => first),
+			(_key, value: unknown) =>
+				typeof value === "object" && value !== null && "socket" in value
+					? undefined
+					: value,
+		);
+		expect(logged).not.toContain(authorization.slice(7));
+	});
+});

@@ -2,6 +2,7 @@ import { exchangeCodeGithub } from "api/lib/github.js";
 import { exchangeCodeGoogle } from "api/lib/google.js";
 import { Request, Response } from "express";
 import { logger } from "api/lib/logger.js";
+import { dbErrorSummary } from "api/lib/db-error.js";
 import {
 	createAccessToken,
 	createRefreshToken,
@@ -9,6 +10,9 @@ import {
 } from "api/services/auth-tokens.js";
 import fetch, { type RequestInit } from "node-fetch";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { UsersRepository } from "api/repositories/users-repository.js";
+import { isAdultConfirmation } from "api/lib/legal-versions.js";
+import { brtDate } from "api/lib/brt-date.js";
 
 type OAuthTokenResponse = {
 	access_token?: string;
@@ -22,7 +26,18 @@ type GitHubUserResponse = {
 	login?: string | null;
 	avatar_url?: string | null;
 	email?: string | null;
+	created_at?: string | null;
 };
+
+const RANKING_MIN_ACCOUNT_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+// ADR-002: a GitHub account joins the ranking 30 days after its creation. The
+// server keeps this date and not the creation date.
+function rankingEligibleOn(createdAt: string | undefined): Date | null {
+	const created = createdAt ? Date.parse(createdAt) : NaN;
+	if (Number.isNaN(created)) return null;
+	return brtDate(new Date(created + RANKING_MIN_ACCOUNT_AGE_MS));
+}
 
 type GitHubEmailResponse = {
 	email?: string | null;
@@ -130,14 +145,60 @@ export class UsersController {
 			name: userJson.name || userJson.login || "",
 			avatar_url: userJson.avatar_url ?? undefined,
 			email,
+			createdAt: userJson.created_at ?? undefined,
 		};
 	}
 
+	// The catch of the sign-in logs the whole error. A Prisma error can quote
+	// the host and the query, so the session save logs only its summary.
+	private async saveSession(
+		res: Response,
+		refreshToken: string,
+		subject: string,
+		accountId: string | null = null,
+	) {
+		try {
+			await new RefreshTokensRepository().save(
+				refreshToken,
+				subject,
+				accountId,
+			);
+			return true;
+		} catch (err) {
+			logger.error(
+				{ db: dbErrorSummary(err) },
+				"Could not save the session",
+			);
+			res.status(500).json({ message: "Failed to save the session" });
+			return false;
+		}
+	}
+
 	async authenticateWithGitHub(req: Request, res: Response) {
-		const { code, env, code_verifier } = req.body;
+		const {
+			code,
+			env,
+			code_verifier,
+			adult_confirmed,
+			adult_text_version,
+		} = req.body;
 
 		if (!code) {
 			return res.status(400).json({ message: "Code is required" });
+		}
+
+		// Every sign-in that is not the website uses the mobile OAuth App.
+		// ADR-002 makes the whole mobile app 18+, so the check comes before
+		// the code exchange.
+		const isMobile = env !== "web";
+		if (
+			isMobile &&
+			!isAdultConfirmation(adult_confirmed, adult_text_version)
+		) {
+			return res.status(400).json({
+				message: "Confirm that you are 18 or older.",
+				code: "adult_confirmation_required",
+			});
 		}
 
 		try {
@@ -174,6 +235,28 @@ export class UsersController {
 					.json({ message: "Failed to fetch GitHub profile" });
 			}
 
+			let accountId: string | null = null;
+			if (isMobile) {
+				try {
+					const account = await new UsersRepository().recordSignIn({
+						provider: "github",
+						providerUserId: profile.providerId,
+						adultConfirmedOn: brtDate(),
+						adultTextVersion: adult_text_version,
+						rankingEligibleOn: rankingEligibleOn(profile.createdAt),
+					});
+					accountId = account.id;
+				} catch (err) {
+					logger.error(
+						{ db: dbErrorSummary(err) },
+						"Could not save the mobile account",
+					);
+					return res
+						.status(500)
+						.json({ message: "Failed to save the account" });
+				}
+			}
+
 			const userPayload = {
 				sub: `github:${profile.providerId}`,
 				provider: "github",
@@ -186,8 +269,16 @@ export class UsersController {
 			const accessToken = await createAccessToken(userPayload);
 			const refreshToken = await createRefreshToken(userPayload);
 
-			const repo = new RefreshTokensRepository();
-			await repo.save(refreshToken, userPayload.sub);
+			if (
+				!(await this.saveSession(
+					res,
+					refreshToken,
+					userPayload.sub,
+					accountId,
+				))
+			) {
+				return;
+			}
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);
@@ -329,8 +420,9 @@ export class UsersController {
 			const accessToken = await createAccessToken(userPayload);
 			const refreshToken = await createRefreshToken(userPayload);
 
-			const repo = new RefreshTokensRepository();
-			await repo.save(refreshToken, userPayload.sub);
+			if (!(await this.saveSession(res, refreshToken, userPayload.sub))) {
+				return;
+			}
 
 			if (env === "web") {
 				setRefreshCookie(res, refreshToken);

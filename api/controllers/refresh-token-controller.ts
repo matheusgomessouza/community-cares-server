@@ -8,7 +8,11 @@ import {
 	setRefreshCookie,
 	clearRefreshCookie,
 } from "api/services/auth-tokens.js";
-import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { dbErrorSummary } from "api/lib/db-error.js";
+import {
+	RefreshTokensRepository,
+	isAccountGone,
+} from "api/repositories/refresh-tokens-repository.js";
 
 // The new tokens get only the profile of the GitHub or Google sign-in. Before,
 // they got only sub and role, so /auth/me lost the name after the 1st refresh.
@@ -82,15 +86,30 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
-		if (!(await repo.consume(token))) {
-			return res.status(401).json({ message: "Refresh token revoked" });
-		}
-
 		const claims = profileClaims(payload);
 		const accessToken = await createAccessToken(claims);
 		const newRefreshToken = await createRefreshToken(claims);
 
-		await repo.save(newRefreshToken, payload.sub);
+		let rotated;
+		try {
+			rotated = await repo.rotate(token, newRefreshToken, payload.sub);
+		} catch (error) {
+			// The lock orders this refresh with DELETE /me, so P2003 means
+			// that another path removed the account.
+			if (isAccountGone(error)) {
+				return res
+					.status(401)
+					.json({ message: "Refresh token revoked" });
+			}
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"Could not save the refresh token",
+			);
+			return res.status(500).json({ message: "Server error" });
+		}
+		if (!rotated) {
+			return res.status(401).json({ message: "Refresh token revoked" });
+		}
 
 		if (cookieToken) {
 			setRefreshCookie(res, newRefreshToken);

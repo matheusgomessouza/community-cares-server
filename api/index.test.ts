@@ -29,7 +29,7 @@ type AdminUserFindUniqueArgs = {
 // Hoisted references so vi.mock can access them
 const hoisted = vi.hoisted(() => ({
 	swaggerLoaded: vi.fn(),
-	refreshConsume: vi.fn(),
+	refreshRotate: vi.fn(),
 	refreshSave: vi.fn(),
 	refreshRevoke: vi.fn(),
 	mockLocations: [
@@ -207,7 +207,7 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 	RefreshTokensRepository: class {
 		save = hoisted.refreshSave;
 		isRevoked = vi.fn().mockResolvedValue(false);
-		consume = hoisted.refreshConsume;
+		rotate = hoisted.refreshRotate;
 		revoke = hoisted.refreshRevoke;
 	},
 	isAccountGone: (error: { code?: string }) => error?.code === "P2003",
@@ -1802,7 +1802,7 @@ describe("malformed cookies", () => {
 			sub: "user-1",
 			provider: "github",
 		});
-		hoisted.refreshConsume
+		hoisted.refreshRotate
 			.mockResolvedValueOnce({ accountId: null })
 			.mockResolvedValueOnce(null);
 
@@ -1820,43 +1820,20 @@ describe("malformed cookies", () => {
 		});
 		expect(second.status).toBe(401);
 		expect(second.body).toEqual({ message: "Refresh token revoked" });
-		expect(hoisted.refreshConsume).toHaveBeenCalledWith("old.e30.sig");
-		expect(hoisted.refreshSave).toHaveBeenCalledTimes(1);
-		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+		expect(hoisted.refreshRotate).toHaveBeenCalledTimes(2);
+		expect(hoisted.refreshRotate).toHaveBeenCalledWith(
+			"old.e30.sig",
 			"mock-refresh-token",
 			"user-1",
-			null,
 		);
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
 		hoisted.verifyRefreshToken.mockReset();
 	});
 
-	it("POST /auth/refresh links the new session to the account of the old one", async () => {
+	it("POST /auth/refresh gives no tokens when another path removed the account", async () => {
 		hoisted.verifyRefreshToken.mockReset();
 		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
-		hoisted.refreshConsume.mockResolvedValueOnce({
-			accountId: "account-42",
-		});
-
-		const res = await request(app)
-			.post("/auth/refresh")
-			.send({ refresh_token: "old.e30.sig" });
-
-		expect(res.status).toBe(200);
-		expect(hoisted.refreshSave).toHaveBeenCalledWith(
-			"mock-refresh-token",
-			"github:42",
-			"account-42",
-		);
-		hoisted.verifyRefreshToken.mockReset();
-	});
-
-	it("POST /auth/refresh gives no tokens when DELETE /me removed the account during the refresh", async () => {
-		hoisted.verifyRefreshToken.mockReset();
-		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
-		hoisted.refreshConsume.mockResolvedValueOnce({
-			accountId: "account-42",
-		});
-		hoisted.refreshSave.mockRejectedValueOnce(
+		hoisted.refreshRotate.mockRejectedValueOnce(
 			Object.assign(new Error("Foreign key constraint violated"), {
 				name: "PrismaClientKnownRequestError",
 				code: "P2003",
@@ -1875,8 +1852,7 @@ describe("malformed cookies", () => {
 	it("POST /auth/refresh gives no tokens and logs only the summary when the save fails", async () => {
 		hoisted.verifyRefreshToken.mockReset();
 		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:42" });
-		hoisted.refreshConsume.mockResolvedValueOnce({ accountId: null });
-		hoisted.refreshSave.mockRejectedValueOnce(
+		hoisted.refreshRotate.mockRejectedValueOnce(
 			Object.assign(new Error("Can't reach db.internal:5432"), {
 				name: "PrismaClientInitializationError",
 				errorCode: "P1001",
@@ -1910,7 +1886,7 @@ describe("malformed cookies", () => {
 			expect(res.status).toBe(401);
 			expect(res.body).toEqual({ message: "Invalid refresh token" });
 			expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
-			expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+			expect(hoisted.refreshRotate).not.toHaveBeenCalled();
 			expect(hoisted.refreshSave).not.toHaveBeenCalled();
 			expect(vi.mocked(createAccessToken)).not.toHaveBeenCalled();
 			hoisted.verifyRefreshToken.mockReset();
@@ -1928,7 +1904,7 @@ describe("malformed cookies", () => {
 		expect(res.status).toBe(401);
 		expect(res.body).toEqual({ message: "Invalid refresh token" });
 		expect(hoisted.refreshRevoke).toHaveBeenCalledWith("old.e30.sig");
-		expect(hoisted.refreshConsume).not.toHaveBeenCalled();
+		expect(hoisted.refreshRotate).not.toHaveBeenCalled();
 		hoisted.verifyRefreshToken.mockReset();
 	});
 
@@ -1949,7 +1925,7 @@ describe("malformed cookies", () => {
 			iat: 1,
 			exp: 2,
 		});
-		hoisted.refreshConsume.mockResolvedValueOnce({ accountId: null });
+		hoisted.refreshRotate.mockResolvedValueOnce({ accountId: null });
 
 		const res = await request(app)
 			.post("/auth/refresh")
@@ -1959,10 +1935,10 @@ describe("malformed cookies", () => {
 		expect(res.headers["cache-control"]).toBe("no-store");
 		expect(vi.mocked(createAccessToken)).toHaveBeenLastCalledWith(profile);
 		expect(vi.mocked(createRefreshToken)).toHaveBeenLastCalledWith(profile);
-		expect(hoisted.refreshSave).toHaveBeenCalledWith(
+		expect(hoisted.refreshRotate).toHaveBeenCalledWith(
+			"current.e30.sig",
 			"mock-refresh-token",
 			"github:42",
-			null,
 		);
 		hoisted.verifyRefreshToken.mockReset();
 	});

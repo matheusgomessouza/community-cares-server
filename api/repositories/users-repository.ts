@@ -1,4 +1,8 @@
 import { PrismaClient } from "@prisma/client";
+import {
+	LOCKED_TRANSACTION,
+	lockSubject,
+} from "api/repositories/refresh-tokens-repository.js";
 
 const prisma = new PrismaClient();
 
@@ -32,13 +36,14 @@ export class UsersRepository {
 		});
 	}
 
-	// ADR-002: the account and its sessions go in 1 transaction, so a failure
-	// cannot leave a session that opens a deleted account. The subject also
-	// covers the web sessions of the same GitHub user, which have no userId.
+	// ADR-002: the account and every session of the subject go in 1
+	// transaction, the web sessions of the same GitHub user too. The lock
+	// waits for a refresh of the subject that already started.
 	async deleteAccount(userId: string, subject: string) {
-		await prisma.$transaction([
-			prisma.refreshToken.deleteMany({ where: { subject } }),
-			prisma.user.deleteMany({ where: { id: userId } }),
-		]);
+		await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, subject);
+			await tx.refreshToken.deleteMany({ where: { subject } });
+			await tx.user.deleteMany({ where: { id: userId } });
+		}, LOCKED_TRANSACTION);
 	}
 }

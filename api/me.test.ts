@@ -13,13 +13,22 @@ import {
 
 const hoisted = vi.hoisted(() => {
 	process.env.AUTH_SECRET_KEY = "test-secret";
-	return {
+	const mocks = {
 		userFindUnique: vi.fn(),
 		userDeleteMany: vi.fn(),
 		refreshDeleteMany: vi.fn(),
 		refreshFindMany: vi.fn(),
-		transaction: vi.fn(async (operations: Promise<unknown>[]) =>
-			Promise.all(operations),
+		executeRaw: vi.fn(async () => 1),
+	};
+	const tx = {
+		$executeRaw: mocks.executeRaw,
+		refreshToken: { deleteMany: mocks.refreshDeleteMany },
+		user: { deleteMany: mocks.userDeleteMany },
+	};
+	return {
+		...mocks,
+		transaction: vi.fn(
+			async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
 		),
 	};
 });
@@ -242,6 +251,11 @@ describe("DELETE /me", () => {
 		expect(hoisted.userDeleteMany).toHaveBeenCalledWith({
 			where: { id: "user-1" },
 		});
+		// The lock of the subject comes first, so a refresh of the subject
+		// that already started ends before the deletion.
+		expect(hoisted.executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+			hoisted.refreshDeleteMany.mock.invocationCallOrder[0],
+		);
 	});
 
 	it("deletes nothing for a request without an account", async () => {

@@ -48,12 +48,18 @@ const hoisted = vi.hoisted(() => {
 			[...rows.values()].filter((row) => matches(row, where)),
 		),
 	};
-	return { rows, refreshToken };
+	const executeRaw = vi.fn(async () => 1);
+	return { rows, refreshToken, executeRaw };
 });
 
 vi.mock("@prisma/client", () => ({
 	PrismaClient: class {
 		refreshToken = hoisted.refreshToken;
+		$transaction = async (run: (tx: object) => Promise<unknown>) =>
+			run({
+				refreshToken: hoisted.refreshToken,
+				$executeRaw: hoisted.executeRaw,
+			});
 	},
 }));
 
@@ -112,28 +118,51 @@ describe("RefreshTokensRepository", () => {
 		expect(await repo.isRevoked(refresh)).toBe(true);
 	});
 
-	it("gives a saved token to 1 refresh only", async () => {
+	it("gives a saved token to 1 refresh only, under the lock of the subject", async () => {
 		const repo = new RefreshTokensRepository();
 		const refresh = await token("user-a");
+		const next = await token("user-a");
 		await repo.save(refresh, "user-a");
 
-		expect(await repo.consume(refresh)).toEqual({ accountId: null });
-		expect(await repo.consume(refresh)).toBeNull();
+		expect(await repo.rotate(refresh, next, "user-a")).toEqual({
+			accountId: null,
+		});
+		expect(
+			await repo.rotate(refresh, await token("user-a"), "user-a"),
+		).toBeNull();
 		expect(await repo.isRevoked(refresh)).toBe(true);
-		expect(await repo.consume("unknown")).toBeNull();
+		expect(await repo.isRevoked(next)).toBe(false);
+		expect(
+			await repo.rotate("unknown", await token("user-a"), "user-a"),
+		).toBeNull();
+		expect(hoisted.executeRaw).toHaveBeenCalledTimes(3);
+		expect(hoisted.rows.size).toBe(1);
 	});
 
-	it("gives the account of the consumed session, for the new session", async () => {
+	it("gives the new session the account of the old one", async () => {
 		const repo = new RefreshTokensRepository();
 		const refresh = await token("github:42");
+		const next = await token("github:42");
 		await repo.save(refresh, "github:42", "account-42");
 
-		expect(hoisted.rows.get(hashRefreshToken(refresh))?.userId).toBe(
-			"account-42",
-		);
-		expect(await repo.consume(refresh)).toEqual({
+		expect(await repo.rotate(refresh, next, "github:42")).toEqual({
 			accountId: "account-42",
 		});
+		expect(hoisted.rows.get(hashRefreshToken(next))).toMatchObject({
+			subject: "github:42",
+			userId: "account-42",
+		});
+	});
+
+	it("refuses a token that is stored for another subject", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("github:42");
+		await repo.save(refresh, "github:42");
+
+		expect(
+			await repo.rotate(refresh, await token("github:7"), "github:7"),
+		).toBeNull();
+		expect(await repo.isRevoked(refresh)).toBe(false);
 	});
 
 	it("lists the sessions of 1 subject without the token", async () => {
@@ -158,7 +187,10 @@ describe("RefreshTokensRepository", () => {
 
 		vi.setSystemTime(new Date("2026-12-10T13:00:01Z"));
 
-		expect(await repo.consume(refresh)).toBeNull();
+		expect(
+			await repo.rotate(refresh, await token("user-a"), "user-a"),
+		).toBeNull();
+		expect(hoisted.refreshToken.create).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not store a token without exp", async () => {
@@ -171,7 +203,21 @@ describe("RefreshTokensRepository", () => {
 		await repo.save("not-a-jwt", "user-a");
 
 		expect(hoisted.refreshToken.create).not.toHaveBeenCalled();
-		expect(await repo.consume(noExp)).toBeNull();
+		expect(
+			await repo.rotate(noExp, await token("user-a"), "user-a"),
+		).toBeNull();
+	});
+
+	it("keeps the old session when the new token has no exp", async () => {
+		const repo = new RefreshTokensRepository();
+		const refresh = await token("user-a");
+		await repo.save(refresh, "user-a");
+		const noExp = await new jose.SignJWT({ sub: "user-a" })
+			.setProtectedHeader({ alg: "HS256", typ: "refresh+jwt" })
+			.sign(secret);
+
+		expect(await repo.rotate(refresh, noExp, "user-a")).toBeNull();
+		expect(await repo.isRevoked(refresh)).toBe(false);
 	});
 
 	it("does not store a token that logout sends", async () => {

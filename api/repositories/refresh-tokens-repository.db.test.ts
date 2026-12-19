@@ -11,8 +11,12 @@ describe.skipIf(!url)("RefreshTokensRepository on Postgres", () => {
 	async function load() {
 		process.env.DATABASE_URL = url;
 		const { PrismaClient } = await import("@prisma/client");
-		const { RefreshTokensRepository, hashRefreshToken, isAccountGone } =
-			await import("./refresh-tokens-repository.js");
+		const {
+			RefreshTokensRepository,
+			hashRefreshToken,
+			isAccountGone,
+			lockSubject,
+		} = await import("./refresh-tokens-repository.js");
 		const { UsersRepository } = await import("./users-repository.js");
 		return {
 			prisma: new PrismaClient(),
@@ -20,6 +24,7 @@ describe.skipIf(!url)("RefreshTokensRepository on Postgres", () => {
 			users: new UsersRepository(),
 			hashRefreshToken,
 			isAccountGone,
+			lockSubject,
 		};
 	}
 
@@ -32,82 +37,127 @@ describe.skipIf(!url)("RefreshTokensRepository on Postgres", () => {
 			.sign(new TextEncoder().encode("db-test-secret"));
 	}
 
-	it("gives 1 token to 1 of 20 parallel refreshes", async () => {
-		const { prisma, repo } = await load();
-		const refresh = await token("github:race");
-		await repo.save(refresh, "github:race");
+	type Loaded = Awaited<ReturnType<typeof load>>;
 
-		const results = await Promise.all(
-			Array.from({ length: 20 }, () => repo.consume(refresh)),
-		);
-
-		expect(results.filter(Boolean)).toHaveLength(1);
-		await prisma.$disconnect();
-	});
-
-	async function account(
-		users: { recordSignIn: (record: never) => Promise<{ id: string }> },
-		providerUserId: string,
-	) {
+	async function account(users: Loaded["users"], providerUserId: string) {
 		return await users.recordSignIn({
 			provider: "github",
 			providerUserId,
 			adultConfirmedOn: new Date("2026-12-19T00:00:00Z"),
 			adultTextVersion: "2026-12-19",
 			rankingEligibleOn: null,
-		} as never);
+		});
 	}
 
-	async function rowsOf(
-		prisma: { $queryRaw: (...args: never[]) => Promise<unknown> },
-		subject: string,
-	) {
-		const [{ tokens }] =
-			(await prisma.$queryRaw`SELECT count(*)::int AS tokens FROM "RefreshToken" WHERE subject = ${subject}`) as never as [
-				{ tokens: number },
-			];
+	async function rowsOf(prisma: Loaded["prisma"], subject: string) {
+		const [{ tokens }] = await prisma.$queryRaw<
+			{ tokens: number }[]
+		>`SELECT count(*)::int AS tokens FROM "RefreshToken" WHERE subject = ${subject}`;
 		return tokens;
 	}
 
-	it("refuses the session of a refresh that ends after DELETE /me", async () => {
-		const { prisma, repo, users, isAccountGone } = await load();
-		const subject = "github:9001";
-		const { id } = await account(users, "9001");
-		const old = await token(subject);
-		await repo.save(old, subject, id);
+	const pause = (ms: number) =>
+		new Promise((resolve) => setTimeout(resolve, ms));
 
-		const consumed = await repo.consume(old);
-		await users.deleteAccount(id, subject);
-		const saving = repo.save(
-			await token(subject),
-			subject,
-			consumed?.accountId,
+	// Holds the lock of the subject until release() runs, so the test can
+	// queue a refresh and DELETE /me in a known order behind it.
+	function holdLock({ prisma, lockSubject }: Loaded, subject: string) {
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const held = prisma.$transaction(async (tx) => {
+			await lockSubject(tx, subject);
+			await gate;
+		});
+		return { held, release };
+	}
+
+	it("gives 1 new session to 1 of 20 parallel refreshes", async () => {
+		const loaded = await load();
+		const { prisma, repo } = loaded;
+		const subject = "github:race";
+		await prisma.refreshToken.deleteMany({ where: { subject } });
+		const refresh = await token(subject);
+		await repo.save(refresh, subject);
+
+		const results = await Promise.all(
+			Array.from({ length: 20 }, async () =>
+				repo.rotate(refresh, await token(subject), subject),
+			),
 		);
 
-		const error = await saving.then(
-			() => null,
-			(reason: unknown) => reason,
-		);
-		expect(consumed).toEqual({ accountId: id });
-		expect(isAccountGone(error)).toBe(true);
-		expect(await rowsOf(prisma as never, subject)).toBe(0);
+		expect(results.filter(Boolean)).toHaveLength(1);
+		expect(await rowsOf(prisma, subject)).toBe(1);
 		await prisma.$disconnect();
 	});
 
-	it("removes the session of a refresh that ends before DELETE /me", async () => {
+	it("gives no session to a web refresh that waits for DELETE /me", async () => {
+		const loaded = await load();
+		const { prisma, repo, users } = loaded;
+		const subject = "github:9004";
+		const { id } = await account(users, "9004");
+		const web = await token(subject);
+		await repo.save(web, subject);
+
+		const lock = holdLock(loaded, subject);
+		await pause(200);
+		const deleting = users.deleteAccount(id, subject);
+		await pause(200);
+		const refreshing = repo.rotate(web, await token(subject), subject);
+		await pause(200);
+		lock.release();
+		await lock.held;
+
+		await deleting;
+		expect(await refreshing).toBeNull();
+		expect(await rowsOf(prisma, subject)).toBe(0);
+		await prisma.$disconnect();
+	});
+
+	it("removes the new session of a web refresh that runs before DELETE /me", async () => {
+		const loaded = await load();
+		const { prisma, repo, users } = loaded;
+		const subject = "github:9005";
+		const { id } = await account(users, "9005");
+		const web = await token(subject);
+		await repo.save(web, subject);
+
+		const lock = holdLock(loaded, subject);
+		await pause(200);
+		const refreshing = repo.rotate(web, await token(subject), subject);
+		await pause(200);
+		const deleting = users.deleteAccount(id, subject);
+		await pause(200);
+		lock.release();
+		await lock.held;
+
+		expect(await refreshing).toEqual({ accountId: null });
+		await deleting;
+		expect(await rowsOf(prisma, subject)).toBe(0);
+		await prisma.$disconnect();
+	});
+
+	it("leaves no session after 20 rounds of refreshes in parallel with DELETE /me", async () => {
 		const { prisma, repo, users } = await load();
-		const subject = "github:9002";
-		const { id } = await account(users, "9002");
-		const old = await token(subject);
-		await repo.save(old, subject, id);
+		const left: number[] = [];
+		for (let round = 0; round < 20; round++) {
+			const subject = `github:${9100 + round}`;
+			const { id } = await account(users, String(9100 + round));
+			const web = await token(subject);
+			const mobile = await token(subject);
+			await repo.save(web, subject);
+			await repo.save(mobile, subject, id);
 
-		const consumed = await repo.consume(old);
-		const fresh = await token(subject);
-		await repo.save(fresh, subject, consumed?.accountId);
-		await users.deleteAccount(id, subject);
+			await Promise.allSettled([
+				repo.rotate(web, await token(subject), subject),
+				repo.rotate(mobile, await token(subject), subject),
+				users.deleteAccount(id, subject),
+			]);
+			left.push(await rowsOf(prisma, subject));
+		}
 
-		expect(await rowsOf(prisma as never, subject)).toBe(0);
-		expect(await repo.consume(fresh)).toBeNull();
+		expect(left.every((rows) => rows === 0)).toBe(true);
 		await prisma.$disconnect();
 	});
 
@@ -123,20 +173,20 @@ describe.skipIf(!url)("RefreshTokensRepository on Postgres", () => {
 		);
 
 		expect(isAccountGone(error)).toBe(true);
-		expect(await rowsOf(prisma as never, subject)).toBe(0);
+		expect(await rowsOf(prisma, subject)).toBe(0);
 		await prisma.$disconnect();
 	});
 
 	it("does not give an expired token to a refresh", async () => {
 		const { prisma, repo } = await load();
-		const expired = await token(
-			"github:expired",
-			Math.floor(Date.now() / 1000) + 1,
-		);
-		await repo.save(expired, "github:expired");
-		await new Promise((resolve) => setTimeout(resolve, 1500));
+		const subject = "github:expired";
+		const expired = await token(subject, Math.floor(Date.now() / 1000) + 1);
+		await repo.save(expired, subject);
+		await pause(1500);
 
-		expect(await repo.consume(expired)).toBeNull();
+		expect(
+			await repo.rotate(expired, await token(subject), subject),
+		).toBeNull();
 		await prisma.$disconnect();
 	});
 

@@ -86,19 +86,16 @@ export class RefreshTokenController {
 			return res.status(401).json({ message: "Invalid refresh token" });
 		}
 
-		const consumed = await repo.consume(token);
-		if (!consumed) {
-			return res.status(401).json({ message: "Refresh token revoked" });
-		}
-
 		const claims = profileClaims(payload);
 		const accessToken = await createAccessToken(claims);
 		const newRefreshToken = await createRefreshToken(claims);
 
+		let rotated;
 		try {
-			await repo.save(newRefreshToken, payload.sub, consumed.accountId);
+			rotated = await repo.rotate(token, newRefreshToken, payload.sub);
 		} catch (error) {
-			// DELETE /me ran during this refresh: the account is gone.
+			// The lock orders this refresh with DELETE /me, so P2003 means
+			// that another path removed the account.
 			if (isAccountGone(error)) {
 				return res
 					.status(401)
@@ -109,6 +106,9 @@ export class RefreshTokenController {
 				"Could not save the refresh token",
 			);
 			return res.status(500).json({ message: "Server error" });
+		}
+		if (!rotated) {
+			return res.status(401).json({ message: "Refresh token revoked" });
 		}
 
 		if (cookieToken) {

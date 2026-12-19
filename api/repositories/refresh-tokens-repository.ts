@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import * as jose from "jose";
 import { PrismaClient } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
 import { prismaErrorCode } from "api/lib/db-error.js";
 
 const prisma = new PrismaClient();
@@ -25,6 +26,27 @@ export function isAccountGone(error: unknown) {
 }
 
 export type ConsumedToken = { accountId: string | null };
+
+// A refresh and DELETE /me of the same subject take this lock, so 1 of them
+// ends before the other starts. Without it, a refresh that deleted the old
+// row before DELETE /me could insert the new row after it. The web sessions
+// have no userId, so the foreign key cannot stop that insert.
+export async function lockSubject(
+	tx: Prisma.TransactionClient,
+	subject: string,
+) {
+	const key = BigInt.asIntN(
+		64,
+		BigInt(
+			`0x${createHash("sha256").update(subject).digest("hex").slice(0, 16)}`,
+		),
+	);
+	await tx.$executeRaw`SELECT pg_advisory_xact_lock(${key})`;
+}
+
+// Interactive transactions wait 2 s for a connection by default. 20
+// parallel refreshes of 1 subject wait for each other on the lock.
+export const LOCKED_TRANSACTION = { maxWait: 5000, timeout: 10000 };
 
 export class RefreshTokensRepository {
 	// accountId links the session to a mobile account. When DELETE /me runs
@@ -56,22 +78,41 @@ export class RefreshTokensRepository {
 		});
 	}
 
-	// 1 DELETE decides the race: when 2 refreshes send the same token at the
-	// same time, Postgres gives the row to 1 of them and count 0 to the other.
-	// The read before it only gives the account of the row; a row never
-	// changes its account, so the read cannot give the wrong one.
-	async consume(token: string): Promise<ConsumedToken | null> {
-		const tokenHash = hashRefreshToken(token);
-		const row = await prisma.refreshToken.findUnique({
-			where: { tokenHash },
-			select: { userId: true },
-		});
-		if (!row) return null;
+	// The old row goes and the new row comes in 1 transaction. When 2
+	// refreshes send the same token, the lock makes the second one find no
+	// row. A failure rolls back both steps, so the old token stays valid.
+	async rotate(
+		oldToken: string,
+		newToken: string,
+		subject: string,
+	): Promise<ConsumedToken | null> {
+		const expiry = expiresAt(newToken);
+		if (!expiry) return null;
 
-		const { count } = await prisma.refreshToken.deleteMany({
-			where: { tokenHash, expiresAt: { gt: new Date() } },
-		});
-		return count === 1 ? { accountId: row.userId } : null;
+		return await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, subject);
+			const tokenHash = hashRefreshToken(oldToken);
+			const row = await tx.refreshToken.findUnique({
+				where: { tokenHash },
+				select: { userId: true, subject: true },
+			});
+			if (!row || row.subject !== subject) return null;
+
+			const { count } = await tx.refreshToken.deleteMany({
+				where: { tokenHash, expiresAt: { gt: new Date() } },
+			});
+			if (count !== 1) return null;
+
+			await tx.refreshToken.create({
+				data: {
+					tokenHash: hashRefreshToken(newToken),
+					subject,
+					expiresAt: expiry,
+					userId: row.userId,
+				},
+			});
+			return { accountId: row.userId };
+		}, LOCKED_TRANSACTION);
 	}
 
 	async listForSubject(subject: string) {

@@ -38,11 +38,16 @@ export class UsersRepository {
 
 	// ADR-002: the account and every session of the subject go in 1
 	// transaction, the web sessions of the same GitHub user too. The lock
-	// waits for a refresh of the subject that already started.
+	// waits for a refresh, an event or an approval of the subject that
+	// already started. The cascade removes the achievement rows.
 	async deleteAccount(userId: string, subject: string) {
 		await prisma.$transaction(async (tx) => {
 			await lockSubject(tx, subject);
 			await tx.refreshToken.deleteMany({ where: { subject } });
+			await tx.pendingLocations.updateMany({
+				where: { authorSubject: subject },
+				data: { authorSubject: null },
+			});
 			await tx.user.deleteMany({ where: { id: userId } });
 		}, LOCKED_TRANSACTION);
 	}

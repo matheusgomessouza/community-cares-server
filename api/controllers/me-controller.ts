@@ -1,7 +1,22 @@
-import { Request, Response } from "express";
+import { NextFunction, Request, Response } from "express";
+import type { User } from "@prisma/client";
 import { logger } from "api/lib/logger.js";
 import { isoDate } from "api/lib/brt-date.js";
-import { verifyUserRequest } from "api/lib/user-auth.js";
+import { noAccount, verifyUserRequest } from "api/lib/user-auth.js";
+import { positiveId } from "api/lib/positive-id.js";
+import {
+	ACHIEVEMENTS,
+	CATALOG_VERSION,
+	EVENT_TYPES,
+	publicPoints,
+	type EventType,
+} from "api/lib/achievements-catalog.js";
+import {
+	AccountGoneError,
+	AchievementsRepository,
+	UnknownPlaceError,
+	type AppEvent,
+} from "api/repositories/achievements-repository.js";
 import { dbErrorSummary } from "api/lib/db-error.js";
 import { UsersRepository } from "api/repositories/users-repository.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
@@ -16,10 +31,15 @@ export class MeController {
 
 		const { user } = check;
 		let sessions;
+		let achievements;
 		try {
-			sessions = await new RefreshTokensRepository().listForSubject(
-				check.subject,
-			);
+			[sessions, achievements] = await Promise.all([
+				new RefreshTokensRepository().listForSubject(check.subject),
+				new AchievementsRepository().exportForUser(
+					user.id,
+					check.subject,
+				),
+			]);
 		} catch (error) {
 			logger.error({ db: dbErrorSummary(error) }, "GET /me failed");
 			return res.status(500).json({
@@ -42,8 +62,148 @@ export class MeController {
 				rankingEligibleOn: user.rankingEligibleOn
 					? isoDate(user.rankingEligibleOn)
 					: null,
+				approvedSuggestions: user.approvedSuggestions,
+				filterUseOn: user.filterUseOn
+					? isoDate(user.filterUseOn)
+					: null,
+				filterUseCount: user.filterUseCount,
+			},
+			achievements: achievements.unlocks.map((unlock) => ({
+				id: unlock.achievement,
+				catalogVersion: unlock.catalogVersion,
+				unlockedOn: isoDate(unlock.unlockedOn),
+			})),
+			usageDays: achievements.usageDays.map((row) => isoDate(row.day)),
+			openedPlaces: achievements.openedPlaces.map((row) => ({
+				locationId: row.locationId,
+				openedOn: isoDate(row.openedOn),
+			})),
+			// The author link of the suggestions that wait for an admin.
+			pendingSuggestions: achievements.pendingSuggestions,
+		});
+	}
+
+	// The events route needs the account before its limiter, which counts
+	// per user and not per address.
+	async requireUser(req: Request, res: Response, next: NextFunction) {
+		const check = await verifyUserRequest(req.headers.authorization);
+		if (!check.ok) return res.status(check.status).json(check.body);
+		res.locals.user = check.user;
+		res.locals.subject = check.subject;
+		next();
+	}
+
+	async achievements(req: Request, res: Response) {
+		const check = await verifyUserRequest(req.headers.authorization);
+		if (!check.ok) return res.status(check.status).json(check.body);
+
+		let data;
+		try {
+			data = await new AchievementsRepository().listForUser(
+				check.user.id,
+			);
+		} catch (error) {
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"GET /me/achievements failed",
+			);
+			return res.status(500).json({
+				message:
+					"Error: Could not read the achievements, please try again.",
+			});
+		}
+
+		const unlockedOn = new Map(
+			data.unlocks.map((unlock) => [
+				unlock.achievement,
+				unlock.unlockedOn,
+			]),
+		);
+		return res.status(200).json({
+			catalogVersion: CATALOG_VERSION,
+			points: publicPoints(unlockedOn.keys()),
+			achievements: ACHIEVEMENTS.map((achievement) => {
+				const date = unlockedOn.get(achievement.id);
+				return {
+					id: achievement.id,
+					points: achievement.points,
+					public: achievement.public,
+					unlockedOn: date ? isoDate(date) : null,
+				};
+			}),
+			progress: {
+				usageDays: data.usageDays,
+				approvedSuggestions: check.user.approvedSuggestions,
 			},
 		});
+	}
+
+	async recordEvent(req: Request, res: Response) {
+		const user = res.locals.user as User;
+		const subject = res.locals.subject as string;
+		const { type, placeId } = (req.body ?? {}) as {
+			type?: unknown;
+			placeId?: unknown;
+		};
+
+		if (!EVENT_TYPES.includes(type as EventType)) {
+			return res.status(400).json({
+				message:
+					"Error: type must be app_opened, filter_used or place_opened.",
+			});
+		}
+		let event: AppEvent;
+		if (type === "place_opened") {
+			const id = positiveId(placeId);
+			if (id === undefined) {
+				return res.status(400).json({
+					message: "Error: placeId must be a positive integer.",
+				});
+			}
+			event = { type, placeId: id };
+		} else {
+			if (placeId !== undefined) {
+				return res.status(400).json({
+					message: "Error: placeId is only for place_opened.",
+				});
+			}
+			event = { type: type as Exclude<EventType, "place_opened"> };
+		}
+
+		try {
+			const result = await new AchievementsRepository().recordEvent(
+				user.id,
+				subject,
+				event,
+			);
+			return res.status(200).json({
+				counted: result.counted,
+				unlocked: result.unlocked.map((achievement) => ({
+					id: achievement.id,
+					points: achievement.points,
+					public: achievement.public,
+				})),
+			});
+		} catch (error) {
+			if (error instanceof AccountGoneError) {
+				const gone = noAccount();
+				return res.status(gone.status).json(gone.body);
+			}
+			if (error instanceof UnknownPlaceError) {
+				return res.status(400).json({
+					message: "Error: placeId does not match a location.",
+				});
+			}
+			// The log has the error summary only: no place id and no
+			// achievement, because the aid achievements are private.
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"POST /me/events failed",
+			);
+			return res.status(500).json({
+				message: "Error: Could not save the event, please try again.",
+			});
+		}
 	}
 
 	async delete(req: Request, res: Response) {

@@ -8,6 +8,7 @@ export class PendingLocationsCreateService {
 		contact: string,
 		coords: { latitude: number; longitude: number },
 		image_url?: string,
+		authorSubject?: string,
 	) {
 		const pendingLocationsRepository = new PendingLocationsRepository();
 
@@ -19,6 +20,7 @@ export class PendingLocationsCreateService {
 				contact,
 				coords,
 				image_url,
+				authorSubject,
 			);
 
 		return {

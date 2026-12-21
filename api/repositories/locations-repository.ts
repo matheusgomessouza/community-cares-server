@@ -1,4 +1,10 @@
 import { PrismaClient } from "@prisma/client";
+import { brtDate } from "api/lib/brt-date.js";
+import { awardApprovedSuggestion } from "api/repositories/achievements-repository.js";
+import {
+	LOCKED_TRANSACTION,
+	lockSubject,
+} from "api/repositories/refresh-tokens-repository.js";
 
 const prisma = new PrismaClient();
 
@@ -32,19 +38,32 @@ export class LocationsRepository {
 	 * row commit together: before, a failed delete left the pending row, and
 	 * the next approval hit the unique key of the published location.
 	 *
-	 * The delete runs first and locks the pending row. A second approval of
-	 * the same row waits for the first one, deletes 0 rows and stops before
-	 * it creates a second location.
+	 * The delete locks the pending row. A second approval of the same row
+	 * waits for the first one, deletes 0 rows and stops before it creates a
+	 * second location.
+	 *
+	 * ADR-002: the approval awards the author in the same transaction. The
+	 * lock of the author comes before the delete, in the order of DELETE /me,
+	 * which locks the subject and then clears the author of the pending row.
 	 */
 	async approvePendingLocation(pendingId: number, data: LocationData) {
 		return await prisma.$transaction(async (tx) => {
+			const pending = await tx.pendingLocations.findUnique({
+				where: { id: pendingId },
+				select: { authorSubject: true },
+			});
+			const author = pending?.authorSubject ?? null;
+			if (author) await lockSubject(tx, author);
+
 			const { count } = await tx.pendingLocations.deleteMany({
 				where: { id: pendingId },
 			});
 			if (count !== 1) throw new PendingLocationNotFoundError();
 
-			return await tx.locations.create({ data });
-		});
+			const location = await tx.locations.create({ data });
+			if (author) await awardApprovedSuggestion(tx, author, brtDate());
+			return location;
+		}, LOCKED_TRANSACTION);
 	}
 
 	async updateLocation(field: { id: number; type: string; info: string }) {

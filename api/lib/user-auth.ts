@@ -15,11 +15,16 @@ export type UserCheck =
 // (github: and google:) get the same token type, but they have no account.
 const MOBILE_SUBJECT = /^github:(\d{1,20})$/;
 
+// The GitHub user id of a subject that can own a mobile account.
+export function mobileProviderUserId(subject: string): string | undefined {
+	return MOBILE_SUBJECT.exec(subject)?.[1];
+}
+
 function unauthorized(): UserCheck {
 	return { ok: false, status: 401, body: { message: "Unauthorized" } };
 }
 
-function noAccount(): UserCheck {
+export function noAccount(): Extract<UserCheck, { ok: false }> {
 	return {
 		ok: false,
 		status: 403,
@@ -60,10 +65,13 @@ export async function verifyUserRequest(
 		return unauthorized();
 	}
 
-	const match = MOBILE_SUBJECT.exec(payload.sub);
-	if (!match) return noAccount();
+	const providerUserId = mobileProviderUserId(payload.sub);
+	if (!providerUserId) return noAccount();
 
-	const user = await new UsersRepository().findByProvider("github", match[1]);
+	const user = await new UsersRepository().findByProvider(
+		"github",
+		providerUserId,
+	);
 	if (!user) return noAccount();
 
 	return { ok: true, user, subject: payload.sub };

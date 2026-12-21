@@ -6,7 +6,8 @@ import {
 	validateGoogleToken,
 } from "api/middleware/token-validation.js";
 import { isStoredImageUrl } from "api/lib/stored-image-url.js";
-import { getBearerToken, hasValidSession } from "api/lib/session.js";
+import { getBearerToken, validSession } from "api/lib/session.js";
+import { mobileProviderUserId } from "api/lib/user-auth.js";
 import { PendingLocationsCreateService } from "api/services/pending-locations/create.js";
 import { PendingLocationsRetrieveService } from "api/services/pending-locations/retrieve.js";
 import { PendingLocationsDeleteService } from "api/services/pending-locations/delete.js";
@@ -58,9 +59,9 @@ export class PendingLocationsController {
 		}
 
 		const access_token = getBearerToken(req);
-		const hasSession = access_token ? false : await hasValidSession(req);
+		const session = access_token ? null : await validSession(req);
 
-		if (!access_token && !hasSession) {
+		if (!access_token && !session) {
 			return res.status(401).json({ message: "Unauthorized" });
 		}
 
@@ -78,6 +79,13 @@ export class PendingLocationsController {
 			}
 		}
 
+		// ADR-002: the approval awards the website author when the same
+		// GitHub user has a mobile account. Other sign-ins store no author.
+		const authorSubject =
+			session?.subject && mobileProviderUserId(session.subject)
+				? session.subject
+				: undefined;
+
 		try {
 			const pendingLocationsCreateService =
 				new PendingLocationsCreateService();
@@ -89,6 +97,7 @@ export class PendingLocationsController {
 				contact,
 				coords,
 				isStoredImageUrl(image_url) ? image_url : undefined,
+				authorSubject,
 			);
 			res.status(200).json({
 				message: response.message,

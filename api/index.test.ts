@@ -75,6 +75,9 @@ const hoisted = vi.hoisted(() => ({
 	locationsFindMany: vi.fn(),
 	txLocationsCreate: vi.fn(),
 	txPendingDeleteMany: vi.fn(),
+	txPendingFindUnique: vi.fn(),
+	lockSubject: vi.fn(),
+	awardSuggestion: vi.fn(),
 	pendingCreate: vi.fn(),
 	findUnique: vi.fn(),
 	pendingDelete: vi.fn(),
@@ -173,6 +176,7 @@ vi.mock("@prisma/client", () => {
 					locations: { create: hoisted.txLocationsCreate },
 					pendingLocations: {
 						deleteMany: hoisted.txPendingDeleteMany,
+						findUnique: hoisted.txPendingFindUnique,
 					},
 				});
 		},
@@ -210,7 +214,16 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 		rotate = hoisted.refreshRotate;
 		revoke = hoisted.refreshRevoke;
 	},
+	lockSubject: hoisted.lockSubject,
+	LOCKED_TRANSACTION: {},
 	isAccountGone: (error: { code?: string }) => error?.code === "P2003",
+}));
+
+vi.mock("api/repositories/achievements-repository.js", () => ({
+	awardApprovedSuggestion: hoisted.awardSuggestion,
+	AchievementsRepository: class {},
+	AccountGoneError: class extends Error {},
+	UnknownPlaceError: class extends Error {},
 }));
 
 function prismaError(code: string) {
@@ -300,6 +313,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	hoisted.txPendingFindUnique.mockResolvedValue({ authorSubject: null });
+	hoisted.awardSuggestion.mockResolvedValue([]);
 	// verifyAdminRequest reads the admin of the token. Other usernames are
 	// not in the database, so POST /admin-users can create them.
 	hoisted.findUnique.mockImplementation(
@@ -1196,6 +1211,10 @@ describe("GET /pending-locations", () => {
 			payload: hoisted.mockPendingLocations,
 		});
 		expect(res.headers["cache-control"]).toBe("no-store");
+		// ADR-002: no route returns the author of a suggestion.
+		const [query] = hoisted.pendingFindMany.mock.calls[0];
+		expect(query.select).toMatchObject({ id: true, name: true });
+		expect(query.select).not.toHaveProperty("authorSubject");
 	});
 
 	it("sends no-store also on the 401, before the admin check", async () => {
@@ -1421,6 +1440,48 @@ describe("POST /uploads", () => {
 	});
 });
 
+describe("POST /pending-locations author link", () => {
+	const body = {
+		name: "Place",
+		type: "park",
+		address: "1 St",
+		contact: "555",
+		coords: { latitude: 1, longitude: 2 },
+	};
+
+	it.each([
+		["a Google session", "google:abc"],
+		["a session without a subject", undefined],
+		["a subject that is not a GitHub id", "github:abc"],
+	])("stores no author for %s", async (_label, sub) => {
+		hoisted.verifyRefreshToken.mockResolvedValue(sub ? { sub } : {});
+		hoisted.pendingCreate.mockResolvedValue({});
+
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingCreate.mock.calls[0][0].data.authorSubject).toBe(
+			undefined,
+		);
+	});
+
+	it("returns the created row without the author", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:1" });
+		hoisted.pendingCreate.mockResolvedValue({ id: 12, name: "Place" });
+
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+
+		expect(res.status).toBe(200);
+		expect(JSON.stringify(res.body)).not.toContain("github:1");
+	});
+});
+
 describe("POST /pending-locations", () => {
 	it("stores the image_url with the pending location", async () => {
 		hoisted.validateGithubToken.mockResolvedValue(200);
@@ -1450,7 +1511,9 @@ describe("POST /pending-locations", () => {
 				coords: { latitude: 1, longitude: 2 },
 				image_url:
 					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
+				authorSubject: undefined,
 			},
+			select: expect.not.objectContaining({ authorSubject: true }),
 		});
 	});
 
@@ -1500,7 +1563,9 @@ describe("POST /pending-locations", () => {
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
 				image_url: undefined,
+				authorSubject: undefined,
 			},
+			select: expect.not.objectContaining({ authorSubject: true }),
 		});
 	});
 
@@ -1526,7 +1591,11 @@ describe("POST /pending-locations", () => {
 			data: expect.objectContaining({
 				image_url:
 					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
+				// The website session of a GitHub user links the suggestion to
+				// the account that can earn the achievement.
+				authorSubject: "github:1",
 			}),
+			select: expect.not.objectContaining({ authorSubject: true }),
 		});
 	});
 });
@@ -1686,6 +1755,91 @@ describe("database failures", () => {
 				message: "Error: The pending location does not exist.",
 			});
 			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
+		});
+
+		it("awards the author after the publish, under the lock of the author", async () => {
+			hoisted.txPendingFindUnique.mockResolvedValueOnce({
+				authorSubject: "github:7",
+			});
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 1 });
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send(approval);
+
+			expect(res.status).toBe(201);
+			expect(hoisted.lockSubject).toHaveBeenCalledWith(
+				expect.anything(),
+				"github:7",
+			);
+			expect(hoisted.awardSuggestion).toHaveBeenCalledWith(
+				expect.anything(),
+				"github:7",
+				expect.any(Date),
+			);
+			// DELETE /me locks the subject and then updates the pending row.
+			// The same order here prevents a deadlock between the 2.
+			const lock = hoisted.lockSubject.mock.invocationCallOrder[0];
+			const remove =
+				hoisted.txPendingDeleteMany.mock.invocationCallOrder[0];
+			const create =
+				hoisted.txLocationsCreate.mock.invocationCallOrder[0];
+			const award = hoisted.awardSuggestion.mock.invocationCallOrder[0];
+			expect(lock).toBeLessThan(remove);
+			expect(create).toBeLessThan(award);
+			expect(JSON.stringify(res.body)).not.toContain("github:7");
+		});
+
+		it("locks and awards nothing for a suggestion without an author", async () => {
+			hoisted.txPendingDeleteMany.mockResolvedValueOnce({ count: 1 });
+			hoisted.txLocationsCreate.mockResolvedValueOnce({ id: 3 });
+
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send(approval);
+
+			expect(res.status).toBe(201);
+			expect(hoisted.lockSubject).not.toHaveBeenCalled();
+			expect(hoisted.awardSuggestion).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[
+				"the row is gone",
+				() =>
+					hoisted.txPendingDeleteMany.mockResolvedValueOnce({
+						count: 0,
+					}),
+				404,
+			],
+			[
+				"the location exists",
+				() => {
+					hoisted.txPendingDeleteMany.mockResolvedValueOnce({
+						count: 1,
+					});
+					hoisted.txLocationsCreate.mockRejectedValueOnce(
+						prismaError("P2002"),
+					);
+				},
+				409,
+			],
+		])("awards nothing when %s", async (_label, arrange, status) => {
+			hoisted.txPendingFindUnique.mockResolvedValueOnce({
+				authorSubject: "github:7",
+			});
+			arrange();
+
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send(approval);
+
+			expect(res.status).toBe(status);
+			expect(hoisted.awardSuggestion).not.toHaveBeenCalled();
 		});
 
 		it("answers 500 when the database is down", async () => {

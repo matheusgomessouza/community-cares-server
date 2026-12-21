@@ -1,4 +1,8 @@
 import { PrismaClient } from "@prisma/client";
+import {
+	LOCKED_TRANSACTION,
+	lockSubject,
+} from "api/repositories/refresh-tokens-repository.js";
 
 const prisma = new PrismaClient();
 
@@ -13,6 +17,15 @@ const PUBLIC_COLUMNS = {
 	image_url: true,
 	createdAt: true,
 } as const;
+
+export type SuggestionAuthor = { subject: string; tokenHash: string };
+
+export class SessionEndedError extends Error {
+	constructor() {
+		super("The session ended before the suggestion was saved.");
+		this.name = "SessionEndedError";
+	}
+}
 
 export class PendingLocationsRepository {
 	async deletePendingLocationById(id: number) {
@@ -37,19 +50,40 @@ export class PendingLocationsRepository {
 			longitude: number;
 		},
 		image_url?: string,
-		authorSubject?: string,
+		author?: SuggestionAuthor,
 	) {
-		return await prisma.pendingLocations.create({
-			data: {
-				name,
-				type,
-				address,
-				contact,
-				coords,
-				image_url,
-				authorSubject,
-			},
-			select: PUBLIC_COLUMNS,
-		});
+		const data = {
+			name,
+			type,
+			address,
+			contact,
+			coords,
+			image_url,
+			authorSubject: author?.subject,
+		};
+		if (!author) {
+			return await prisma.pendingLocations.create({
+				data,
+				select: PUBLIC_COLUMNS,
+			});
+		}
+		// DELETE /me locks the subject, deletes its sessions and clears the
+		// author of every pending row. The session check of the controller
+		// ran before that lock, so it runs again here: else a suggestion sent
+		// during the deletion would keep the author of a deleted account.
+		return await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, author.subject);
+			const session = await tx.refreshToken.findUnique({
+				where: { tokenHash: author.tokenHash },
+				select: { expiresAt: true },
+			});
+			if (!session || session.expiresAt.getTime() <= Date.now()) {
+				throw new SessionEndedError();
+			}
+			return await tx.pendingLocations.create({
+				data,
+				select: PUBLIC_COLUMNS,
+			});
+		}, LOCKED_TRANSACTION);
 	}
 }

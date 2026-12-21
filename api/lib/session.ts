@@ -1,6 +1,9 @@
 import { Request } from "express";
 import { verifyRefreshToken } from "api/services/auth-tokens.js";
-import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import {
+	RefreshTokensRepository,
+	hashRefreshToken,
+} from "api/repositories/refresh-tokens-repository.js";
 
 function getCookie(req: Request, name: string): string | undefined {
 	const header = req.headers.cookie;
@@ -47,7 +50,7 @@ export async function hasValidSession(req: Request): Promise<boolean> {
 
 export async function validSession(
 	req: Request,
-): Promise<{ subject: string | undefined } | null> {
+): Promise<{ subject: string | undefined; tokenHash: string } | null> {
 	const token = getCookie(req, "refresh");
 	if (!token) return null;
 
@@ -59,5 +62,6 @@ export async function validSession(
 
 	return {
 		subject: typeof payload.sub === "string" ? payload.sub : undefined,
+		tokenHash: hashRefreshToken(token),
 	};
 }

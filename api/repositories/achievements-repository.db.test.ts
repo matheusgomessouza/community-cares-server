@@ -18,7 +18,12 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 		const { PendingLocationsRepository } = await import(
 			"./pending-locations-repository.js"
 		);
-		const { lockSubject } = await import("./refresh-tokens-repository.js");
+		const { lockSubject, hashRefreshToken } = await import(
+			"./refresh-tokens-repository.js"
+		);
+		const { SessionEndedError } = await import(
+			"./pending-locations-repository.js"
+		);
 		return {
 			prisma: new PrismaClient(),
 			achievements: new repo.AchievementsRepository(),
@@ -29,6 +34,8 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 			locations: new LocationsRepository(),
 			pending: new PendingLocationsRepository(),
 			lockSubject,
+			hashRefreshToken,
+			SessionEndedError,
 		};
 	}
 	type Loaded = Awaited<ReturnType<typeof load>>;
@@ -90,6 +97,18 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 			select: { achievement: true },
 		});
 		return rows.map((row) => row.achievement).sort();
+	}
+
+	async function session(db: Loaded, subject: string) {
+		const tokenHash = db.hashRefreshToken(unique());
+		await db.prisma.refreshToken.create({
+			data: {
+				tokenHash,
+				subject,
+				expiresAt: new Date(Date.now() + 3_600_000),
+			},
+		});
+		return { subject, tokenHash };
 	}
 
 	const ids = (result: { unlocked: { id: string }[] }) =>
@@ -331,7 +350,7 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 			"555",
 			coords,
 			undefined,
-			subject,
+			await session(db, subject),
 		);
 		const all = await db.pending.getAllPendingLocations();
 
@@ -366,6 +385,52 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 			where: { id: row.id },
 		});
 		expect(pending.authorSubject).toBeNull();
+	});
+
+	it("refuses a suggestion whose session DELETE /me removed while it waited", async () => {
+		const db = await load();
+		const { subject } = await account(db);
+		const author = await session(db, subject);
+		const name = unique();
+
+		// The blocker plays DELETE /me: it holds the lock of the subject and
+		// deletes the session. The suggestion checked the session before.
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => (release = resolve));
+		const deletion = db.prisma.$transaction(
+			async (tx) => {
+				await db.lockSubject(tx, subject);
+				await tx.refreshToken.deleteMany({ where: { subject } });
+				await held;
+			},
+			{ maxWait: 5000, timeout: 10000 },
+		);
+		await pause(100);
+		const create = db.pending.createPendingLocation(
+			name,
+			"shelter",
+			"1 St",
+			"555",
+			coords,
+			undefined,
+			author,
+		);
+		await pause(300);
+		const rowsWhileHeld = await db.prisma.pendingLocations.count({
+			where: { name },
+		});
+		release();
+		await deletion;
+		const outcome = await create.then(
+			() => "saved",
+			(error: unknown) => error,
+		);
+
+		expect(rowsWhileHeld).toBe(0);
+		expect(outcome).toBeInstanceOf(db.SessionEndedError);
+		expect(
+			await db.prisma.pendingLocations.count({ where: { name } }),
+		).toBe(0);
 	});
 
 	it("the approval waits for the lock of the author before it touches the pending row", async () => {

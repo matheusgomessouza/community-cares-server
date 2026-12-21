@@ -76,6 +76,7 @@ const hoisted = vi.hoisted(() => ({
 	txLocationsCreate: vi.fn(),
 	txPendingDeleteMany: vi.fn(),
 	txPendingFindUnique: vi.fn(),
+	txRefreshFindUnique: vi.fn(),
 	lockSubject: vi.fn(),
 	awardSuggestion: vi.fn(),
 	pendingCreate: vi.fn(),
@@ -177,7 +178,9 @@ vi.mock("@prisma/client", () => {
 					pendingLocations: {
 						deleteMany: hoisted.txPendingDeleteMany,
 						findUnique: hoisted.txPendingFindUnique,
+						create: hoisted.pendingCreate,
 					},
+					refreshToken: { findUnique: hoisted.txRefreshFindUnique },
 				});
 		},
 	};
@@ -217,6 +220,7 @@ vi.mock("api/repositories/refresh-tokens-repository.js", () => ({
 	lockSubject: hoisted.lockSubject,
 	LOCKED_TRANSACTION: {},
 	isAccountGone: (error: { code?: string }) => error?.code === "P2003",
+	hashRefreshToken: (token: string) => `hash-of-${token}`,
 }));
 
 vi.mock("api/repositories/achievements-repository.js", () => ({
@@ -315,6 +319,9 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	hoisted.txPendingFindUnique.mockResolvedValue({ authorSubject: null });
 	hoisted.awardSuggestion.mockResolvedValue([]);
+	hoisted.txRefreshFindUnique.mockResolvedValue({
+		expiresAt: new Date(Date.now() + 60_000),
+	});
 	// verifyAdminRequest reads the admin of the token. Other usernames are
 	// not in the database, so POST /admin-users can create them.
 	hoisted.findUnique.mockImplementation(
@@ -1466,6 +1473,58 @@ describe("POST /pending-locations author link", () => {
 		expect(hoisted.pendingCreate.mock.calls[0][0].data.authorSubject).toBe(
 			undefined,
 		);
+	});
+
+	it("saves the author under the lock of the subject while the session lives", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:1" });
+		hoisted.pendingCreate.mockResolvedValue({ id: 12 });
+
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+
+		expect(res.status).toBe(200);
+		expect(hoisted.lockSubject).toHaveBeenCalledWith(
+			expect.anything(),
+			"github:1",
+		);
+		expect(hoisted.txRefreshFindUnique).toHaveBeenCalledWith({
+			where: { tokenHash: "hash-of-session-token" },
+			select: { expiresAt: true },
+		});
+		expect(hoisted.lockSubject.mock.invocationCallOrder[0]).toBeLessThan(
+			hoisted.txRefreshFindUnique.mock.invocationCallOrder[0],
+		);
+	});
+
+	it.each([
+		["DELETE /me removed the session", null],
+		["the session expired", { expiresAt: new Date(Date.now() - 1000) }],
+	])("answers 401 and saves nothing when %s", async (_label, session) => {
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:1" });
+		hoisted.txRefreshFindUnique.mockResolvedValueOnce(session);
+
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+
+		expect(res.status).toBe(401);
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+
+	it("takes no lock for a suggestion without an author", async () => {
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "google:abc" });
+		hoisted.pendingCreate.mockResolvedValue({ id: 12 });
+
+		const res = await request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+
+		expect(res.status).toBe(200);
+		expect(hoisted.lockSubject).not.toHaveBeenCalled();
 	});
 
 	it("returns the created row without the author", async () => {

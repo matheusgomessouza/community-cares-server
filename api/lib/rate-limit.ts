@@ -1,3 +1,4 @@
+import type { Request, Response } from "express";
 import rateLimit from "express-rate-limit";
 
 export const skipInTests = () => process.env.NODE_ENV === "test";
@@ -7,6 +8,7 @@ export function createRateLimiter(options: {
 	limit: number;
 	skip?: () => boolean;
 	skipSuccessfulRequests?: boolean;
+	keyGenerator?: (req: Request, res: Response) => string;
 }) {
 	return rateLimit({
 		windowMs: options.windowMs,
@@ -15,6 +17,7 @@ export function createRateLimiter(options: {
 		legacyHeaders: false,
 		skip: options.skip,
 		skipSuccessfulRequests: options.skipSuccessfulRequests,
+		...(options.keyGenerator ? { keyGenerator: options.keyGenerator } : {}),
 		message: { message: "Too many requests. Try again later." },
 	});
 }

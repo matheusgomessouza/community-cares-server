@@ -1,4 +1,7 @@
-import { PendingLocationsRepository } from "api/repositories/pending-locations-repository.js";
+import {
+	PendingLocationsRepository,
+	type SuggestionAuthor,
+} from "api/repositories/pending-locations-repository.js";
 
 export class PendingLocationsCreateService {
 	async createLocation(
@@ -8,6 +11,7 @@ export class PendingLocationsCreateService {
 		contact: string,
 		coords: { latitude: number; longitude: number },
 		image_url?: string,
+		author?: SuggestionAuthor,
 	) {
 		const pendingLocationsRepository = new PendingLocationsRepository();
 
@@ -19,6 +23,7 @@ export class PendingLocationsCreateService {
 				contact,
 				coords,
 				image_url,
+				author,
 			);
 
 		return {

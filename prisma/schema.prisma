@@ -22,6 +22,7 @@ model Locations {
   contact   String
   coords    Json
   image_url String?
+  openedBy  OpenedPlace[]
 
   @@unique([name, address, coords])
 }
@@ -35,8 +36,13 @@ model PendingLocations {
   coords    Json
   image_url String?
   createdAt DateTime? @default(now())
+  // ADR-002: the GitHub subject of the website author, so the approval can
+  // award the achievement. No route returns it, the approval deletes it with
+  // the row, and DELETE /me clears it. Other sign-ins leave it null.
+  authorSubject String?
 
   @@unique([name, address, coords])
+  @@index([authorSubject])
 }
 
 model AdminUser {
@@ -74,9 +80,50 @@ model User {
   // GitHub account creation + 30 days. The ranking (ADR-002) refuses younger
   // accounts, and the server keeps only this date, not the creation date.
   rankingEligibleOn DateTime? @db.Date
-  refreshTokens     RefreshToken[]
+  // Only the filter count resets, on the first filter event of a new day.
+  approvedSuggestions Int       @default(0)
+  filterUseOn         DateTime? @db.Date
+  filterUseCount      Int       @default(0)
+  refreshTokens       RefreshToken[]
+  achievements        AchievementUnlock[]
+  usageDays           UsageDay[]
+  openedPlaces        OpenedPlace[]
 
   @@unique([provider, providerUserId])
+}
+
+// ADR-002 keeps the unlock date, not a timestamp. The ranking of a month
+// sums the points of the public unlocks dated in that month.
+model AchievementUnlock {
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement    String
+  catalogVersion Int
+  unlockedOn     DateTime @db.Date
+
+  @@id([userId, achievement])
+  @@index([unlockedOn])
+}
+
+model UsageDay {
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day    DateTime @db.Date
+
+  @@id([userId, day])
+}
+
+// The places whose details the user opened. It counts unique places for the
+// aid achievements and stays private: the ranking never reads it.
+model OpenedPlace {
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  locationId Int
+  location   Locations @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  openedOn   DateTime  @db.Date
+
+  @@id([userId, locationId])
+  @@index([locationId])
 }
 
 // Only the SHA-256 of the token is stored: a read of this table gives no

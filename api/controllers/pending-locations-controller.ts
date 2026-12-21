@@ -6,12 +6,14 @@ import {
 	validateGoogleToken,
 } from "api/middleware/token-validation.js";
 import { isStoredImageUrl } from "api/lib/stored-image-url.js";
-import { getBearerToken, hasValidSession } from "api/lib/session.js";
+import { getBearerToken, validSession } from "api/lib/session.js";
+import { mobileProviderUserId } from "api/lib/user-auth.js";
 import { PendingLocationsCreateService } from "api/services/pending-locations/create.js";
 import { PendingLocationsRetrieveService } from "api/services/pending-locations/retrieve.js";
 import { PendingLocationsDeleteService } from "api/services/pending-locations/delete.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
+import { SessionEndedError } from "api/repositories/pending-locations-repository.js";
 
 export class PendingLocationsController {
 	async getAllPendingLocations(req: Request, res: Response) {
@@ -58,9 +60,9 @@ export class PendingLocationsController {
 		}
 
 		const access_token = getBearerToken(req);
-		const hasSession = access_token ? false : await hasValidSession(req);
+		const session = access_token ? null : await validSession(req);
 
-		if (!access_token && !hasSession) {
+		if (!access_token && !session) {
 			return res.status(401).json({ message: "Unauthorized" });
 		}
 
@@ -78,6 +80,13 @@ export class PendingLocationsController {
 			}
 		}
 
+		// ADR-002: the approval awards the website author when the same
+		// GitHub user has a mobile account. Other sign-ins store no author.
+		const author =
+			session?.subject && mobileProviderUserId(session.subject)
+				? { subject: session.subject, tokenHash: session.tokenHash }
+				: undefined;
+
 		try {
 			const pendingLocationsCreateService =
 				new PendingLocationsCreateService();
@@ -89,12 +98,16 @@ export class PendingLocationsController {
 				contact,
 				coords,
 				isStoredImageUrl(image_url) ? image_url : undefined,
+				author,
 			);
 			res.status(200).json({
 				message: response.message,
 				payload: response.payload,
 			});
 		} catch (error) {
+			if (error instanceof SessionEndedError) {
+				return res.status(401).json({ message: "Unauthorized" });
+			}
 			if (prismaErrorCode(error) === "P2002") {
 				return res.status(409).json({
 					message:

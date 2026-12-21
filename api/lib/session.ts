@@ -1,6 +1,9 @@
 import { Request } from "express";
 import { verifyRefreshToken } from "api/services/auth-tokens.js";
-import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import {
+	RefreshTokensRepository,
+	hashRefreshToken,
+} from "api/repositories/refresh-tokens-repository.js";
 
 function getCookie(req: Request, name: string): string | undefined {
 	const header = req.headers.cookie;
@@ -42,13 +45,23 @@ export function getBearerToken(req: Request): string | undefined {
  * Bearer path stays for clients that hold a provider token.
  */
 export async function hasValidSession(req: Request): Promise<boolean> {
+	return (await validSession(req)) !== null;
+}
+
+export async function validSession(
+	req: Request,
+): Promise<{ subject: string | undefined; tokenHash: string } | null> {
 	const token = getCookie(req, "refresh");
-	if (!token) return false;
+	if (!token) return null;
 
 	const payload = await verifyRefreshToken(token);
-	if (!payload) return false;
+	if (!payload) return null;
 
 	const repo = new RefreshTokensRepository();
+	if (await repo.isRevoked(token)) return null;
 
-	return !(await repo.isRevoked(token));
+	return {
+		subject: typeof payload.sub === "string" ? payload.sub : undefined,
+		tokenHash: hashRefreshToken(token),
+	};
 }

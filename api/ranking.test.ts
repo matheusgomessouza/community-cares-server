@@ -445,11 +445,11 @@ describe("PUT /me/ranking/consent", () => {
 });
 
 describe("RANKING_TEXT_VERSIONS in production", () => {
-	it("is empty until the owner approves the ranking text", async () => {
+	it("accepts only the consent text approved on 2026-12-22", async () => {
 		const actual = await vi.importActual<
 			typeof import("api/lib/legal-versions.js")
 		>("api/lib/legal-versions.js");
-		expect(actual.RANKING_TEXT_VERSIONS.size).toBe(0);
+		expect([...actual.RANKING_TEXT_VERSIONS]).toEqual(["2026-12-22"]);
 	});
 });
 

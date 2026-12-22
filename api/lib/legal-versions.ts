@@ -11,7 +11,10 @@ export function isAdultConfirmation(confirmed: unknown, version: unknown) {
 	);
 }
 
-// The ranking opt-in shows a privacy text that waits for the owner OK
-// (ADR-002). While this set is empty, the server refuses every ranking
-// consent, so no user can join the ranking before the text exists.
-export const RANKING_TEXT_VERSIONS: ReadonlySet<string> = new Set<string>();
+// The ranking opt-in shows the consent text of 1 of these versions (SOT
+// projects/community-cares/legal/consentimento-ranking.md). A new text gets a
+// new version here, so each stored consent names the text that the person saw
+// (ADR-002).
+export const RANKING_TEXT_VERSIONS: ReadonlySet<string> = new Set([
+	"2026-12-22",
+]);

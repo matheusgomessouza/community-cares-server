@@ -84,6 +84,14 @@ model User {
   approvedSuggestions Int       @default(0)
   filterUseOn         DateTime? @db.Date
   filterUseCount      Int       @default(0)
+  // ADR-002 nickname. nickname keeps the NFKC form for the ranking;
+  // nicknameKey is its lower case and makes the nickname unique ignoring
+  // case. nicknameSetOn starts the 30 days before the next change.
+  nickname            String?
+  nicknameKey         String?   @unique
+  nicknameSetOn       DateTime? @db.Date
+  rankingOptIn        Boolean   @default(false)
+  rankingConsents     RankingConsent[]
   refreshTokens       RefreshToken[]
   achievements        AchievementUnlock[]
   usageDays           UsageDay[]
@@ -103,6 +111,19 @@ model AchievementUnlock {
 
   @@id([userId, achievement])
   @@index([unlockedOn])
+}
+
+// ADR-002: each opt-in and opt-out keeps the time and the version of the
+// text that the user saw. The rows go with the account.
+model RankingConsent {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  optIn       Boolean
+  textVersion String
+  at          DateTime @default(now())
+
+  @@index([userId, at])
 }
 
 model UsageDay {

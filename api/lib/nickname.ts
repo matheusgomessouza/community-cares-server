@@ -133,7 +133,6 @@ const OFFENSIVE_WORDS = [
 	"nazi",
 	"wank",
 	"sex",
-	"xxx",
 	"puta",
 	"puto",
 	"viado",
@@ -150,65 +149,120 @@ const OFFENSIVE_WORDS = [
 	"krl",
 ];
 
-const LOOKALIKE_DIGITS: Record<string, string> = {
+// The tests build the hidden spellings of every list word from these.
+export const NICKNAME_LISTS = {
+	RESERVED_PARTS,
+	RESERVED_WHOLE,
+	OFFENSIVE_PARTS,
+	OFFENSIVE_WORDS,
+} as const;
+
+// The letter that each digit can stand for in a nickname.
+const DIGIT_LETTERS: Record<string, string> = {
 	"0": "o",
 	"1": "i",
+	"2": "z",
 	"3": "e",
 	"4": "a",
 	"5": "s",
+	"6": "g",
 	"7": "t",
+	"8": "b",
+	"9": "g",
 };
 
 function withoutAccents(text: string): string {
 	return text.normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-const squash = (text: string) => text.replace(/(.)\1+/g, "$1");
-const withLetters = (text: string) =>
-	text.replace(/[0-9]/g, (digit) => LOOKALIKE_DIGITS[digit] ?? digit);
+// A run of 1 letter ("uuu" in "puuussy", also "u.uu" across a separator)
+// can stand for 1 or 2 letters of a list word. Each run doubles the
+// readings, so the letters of a nickname have at most 6 runs.
+export const NICKNAME_MAX_RUNS = 6;
+const RUNS = /([a-z])\1+/g;
 
-// Every word of the key and every join of words that stand next to each
-// other, read with and without the lookalike digits. A separator or a digit
-// can split a word anywhere: "p.u.t.a", "Ana_pu.ta" and "pu2ta_Ana" all hold
-// "puta". A key has at most 11 words, so there are at most 66 joins.
-function wordJoins(key: string): Set<string> {
-	const found = new Set<string>();
-	for (const text of [key, withLetters(key)]) {
-		const parts = text.split(/[^a-z]+/).filter(Boolean);
-		for (let start = 0; start < parts.length; start++) {
-			let joined = "";
-			for (let end = start; end < parts.length; end++) {
-				joined += parts[end];
-				found.add(joined);
+// A letter of a reading, and whether a word starts at it.
+type Letter = { char: string; start: boolean };
+
+// Each digit of the key can stand for a letter ("p0rra") or split a word
+// ("por2ra", "fu1ck"), and each run stands for 1 or 2 letters. The key has
+// at most 4 digits and 6 runs, so the digits add at most 4 runs.
+function readings(key: string): Letter[][] {
+	let texts = [""];
+	for (const char of key) {
+		const letter = DIGIT_LETTERS[char];
+		texts = letter
+			? texts.flatMap((text) => [text + letter, `${text}.`])
+			: texts.map((text) => text + char);
+	}
+	return texts.flatMap((text) => {
+		const letters: Letter[] = [];
+		[...text].forEach((char, index) => {
+			if (!/[a-z]/.test(char)) return;
+			letters.push({ char, start: !/[a-z]/.test(text[index - 1] ?? "") });
+		});
+		let forms: Letter[][] = [[]];
+		for (let index = 0; index < letters.length; ) {
+			let end = index + 1;
+			while (
+				end < letters.length &&
+				letters[end].char === letters[index].char
+			)
+				end++;
+			const run = letters.slice(index, end);
+			const first = { char: run[0].char, start: run[0].start };
+			const choices =
+				run.length > 1
+					? [
+							[first],
+							[
+								first,
+								{
+									char: run[0].char,
+									start: run
+										.slice(1)
+										.some((letter) => letter.start),
+								},
+							],
+						]
+					: [[first]];
+			forms = forms.flatMap((form) =>
+				choices.map((choice) => [...form, ...choice]),
+			);
+			index = end;
+		}
+		return forms;
+	});
+}
+
+/**
+ * Every list checks every reading of the key, so a separator, a digit or a
+ * repeated letter cannot hide a word: "F.u-c_k", "f2uck", "puuussy",
+ * "fu.uuck", "Ana_pu.ta" and "ro2ot" all meet their list word.
+ * - A staff name or an offensive part must not occur in the letters.
+ * - A reserved whole name must not be all the letters.
+ * - A whole word must not fill the letters from a word start to a word end,
+ *   so "Ana_pu.ta" holds "puta", but "computador" does not.
+ */
+function blocked(key: string): boolean {
+	for (const reading of readings(key)) {
+		const letters = reading.map((letter) => letter.char).join("");
+		const edge = (at: number) =>
+			at === 0 || at === letters.length || reading[at].start;
+		if (RESERVED_WHOLE.includes(letters)) return true;
+		if (RESERVED_PARTS.some((part) => letters.includes(part))) return true;
+		if (OFFENSIVE_PARTS.some((part) => letters.includes(part))) return true;
+		for (const word of OFFENSIVE_WORDS) {
+			for (
+				let at = letters.indexOf(word);
+				at !== -1;
+				at = letters.indexOf(word, at + 1)
+			) {
+				if (edge(at) && edge(at + word.length)) return true;
 			}
 		}
 	}
-	return found;
-}
-
-// "F.u-c_k", "sh1t" and "fuuuck" must meet the same word as "fuck", and
-// "c.u" and "puuuta" the same whole word as "cu" and "puta". A whole word
-// is compared as written and with its repeated letters squashed, but the
-// list word is not squashed: "as" must not meet "ass".
-function blocked(key: string): boolean {
-	const joined = withLetters(key).replace(/[ ._-]/g, "");
-	const squashed = squash(joined);
-	const contains = (part: string) =>
-		joined.includes(part) || squashed.includes(part);
-	const isWord = (text: string) =>
-		OFFENSIVE_WORDS.includes(text) ||
-		OFFENSIVE_WORDS.includes(squash(text));
-
-	if (
-		RESERVED_WHOLE.some(
-			(name) => joined === name || squashed === squash(name),
-		)
-	) {
-		return true;
-	}
-	if (RESERVED_PARTS.some(contains)) return true;
-	if (OFFENSIVE_PARTS.some(contains)) return true;
-	return [...wordJoins(key)].some(isWord);
+	return false;
 }
 
 // The unique key of a nickname: NFKC, no outer spaces, no accents, lower
@@ -235,7 +289,11 @@ export function checkNickname(input: unknown): NicknameCheck {
 		/\p{M}/u.test(nickname) ||
 		!SHAPE.test(base) ||
 		!LETTER.test(base) ||
-		(base.match(/[0-9]/g)?.length ?? 0) > NICKNAME_MAX_DIGITS
+		(base.match(/[0-9]/g)?.length ?? 0) > NICKNAME_MAX_DIGITS ||
+		(base
+			.toLowerCase()
+			.replace(/[^a-z]/g, "")
+			.match(RUNS)?.length ?? 0) > NICKNAME_MAX_RUNS
 	) {
 		return { ok: false, code: "nickname_invalid" };
 	}

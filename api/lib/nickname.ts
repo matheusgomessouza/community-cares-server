@@ -133,6 +133,7 @@ const OFFENSIVE_WORDS = [
 	"nazi",
 	"wank",
 	"sex",
+	"xxx",
 	"puta",
 	"puto",
 	"viado",
@@ -184,9 +185,20 @@ const RUNS = /([a-z])\1+/g;
 // A letter of a reading, and whether a word starts at it.
 type Letter = { char: string; start: boolean };
 
+// A list word with a run of 3 letters ("xxx") needs a reading with 3 of that
+// letter. Only these letters get the third choice, so the readings stay few.
+const TRIPLE_LETTERS = new Set(
+	Object.values(NICKNAME_LISTS).flatMap((words) =>
+		words.flatMap((word) =>
+			[...word.matchAll(/([a-z])\1\1/g)].map((match) => match[1]),
+		),
+	),
+);
+
 // Each digit of the key can stand for a letter ("p0rra") or split a word
-// ("por2ra", "fu1ck"), and each run stands for 1 or 2 letters. The key has
-// at most 4 digits and 6 runs, so the digits add at most 4 runs.
+// ("por2ra", "fu1ck"), and each run stands for 1 or 2 letters, or 3 for a
+// letter of TRIPLE_LETTERS. The key has at most 4 digits and 6 runs, so the
+// digits add at most 4 runs.
 function readings(key: string): Letter[][] {
 	let texts = [""];
 	for (const char of key) {
@@ -210,22 +222,23 @@ function readings(key: string): Letter[][] {
 			)
 				end++;
 			const run = letters.slice(index, end);
-			const first = { char: run[0].char, start: run[0].start };
-			const choices =
-				run.length > 1
-					? [
-							[first],
-							[
-								first,
-								{
-									char: run[0].char,
-									start: run
-										.slice(1)
-										.some((letter) => letter.start),
-								},
-							],
-						]
-					: [[first]];
+			const { char } = run[0];
+			// The last copy in a choice stands for the rest of the run, so a word
+			// starts at it if a word starts at any of those copies.
+			const startsIn = (from: number) =>
+				run.slice(from).some((letter) => letter.start);
+			const first = { char, start: run[0].start };
+			const choices: Letter[][] = [[first]];
+			if (run.length > 1) {
+				choices.push([first, { char, start: startsIn(1) }]);
+			}
+			if (run.length > 2 && TRIPLE_LETTERS.has(char)) {
+				choices.push([
+					first,
+					{ char, start: run[1].start },
+					{ char, start: startsIn(2) },
+				]);
+			}
 			forms = forms.flatMap((form) =>
 				choices.map((choice) => [...form, ...choice]),
 			);

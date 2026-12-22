@@ -127,6 +127,13 @@ describe("checkNickname", () => {
 		"fuu2uck",
 		"Ana_pu.uta",
 		"asss_Rei",
+		"xxx",
+		"XXX",
+		"x.x.x",
+		"x2xx",
+		"xxxxx",
+		"Ana_xxx",
+		"xxx.Rei",
 	])("refuses the offensive nickname %s", (input) => {
 		expect(checkNickname(input)).toEqual({
 			ok: false,
@@ -163,6 +170,10 @@ describe("checkNickname", () => {
 		"Niger_Rio",
 		"Isabella_Vanessa",
 		"Rot",
+		"Maxxx",
+		"Alex_Xavier",
+		"Ana_xx",
+		"XX_Pedro",
 	])("accepts the normal nickname %s", (input) => {
 		expect(checkNickname(input)).toMatchObject({ ok: true });
 	});

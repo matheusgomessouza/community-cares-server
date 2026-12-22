@@ -119,6 +119,8 @@ const OFFENSIVE_PARTS = [
 ];
 // Matched only as a whole word: inside other words they are common, as
 // "puta" in "computador", "cu" in "cuidado" or "rapist" in "therapist".
+// "anal" is not in the list: the parts "Ana" and "L" of a real name such as
+// "Ana_L_Silva" join into that whole word (owner decision, 2026-12-22).
 const OFFENSIVE_WORDS = [
 	"ass",
 	"dick",
@@ -127,7 +129,6 @@ const OFFENSIVE_WORDS = [
 	"cum",
 	"tit",
 	"tits",
-	"anal",
 	"rape",
 	"rapist",
 	"nazi",

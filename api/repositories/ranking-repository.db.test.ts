@@ -18,12 +18,16 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 		);
 		const { UsersRepository } = await import("./users-repository.js");
 		const { monthRange } = await import("api/lib/ranking.js");
+		const { lockSubject } = await import(
+			"api/repositories/refresh-tokens-repository.js"
+		);
 		return {
 			prisma: new PrismaClient(),
 			repo: new ranking.RankingRepository(),
 			errors: { ...ranking, AccountGoneError },
 			users: new UsersRepository(),
 			monthRange,
+			lockSubject,
 		};
 	}
 	type Loaded = Awaited<ReturnType<typeof load>>;
@@ -387,6 +391,33 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 		await expect(
 			db.repo.setNickname(other.user.id, other.subject, key, key),
 		).resolves.toMatchObject({ nickname: key });
+	});
+
+	// A nickname change holds the lock of the subject between its read and
+	// its write. The reset must wait for it, or the change would write a new
+	// nickname after the reset, inside the new 30 days.
+	it("waits for a nickname change of the same user before the reset", async () => {
+		const db = await load();
+		const { user, subject } = await account(db);
+		const key = name();
+		await db.repo.setNickname(user.id, subject, key, key);
+
+		let released = false;
+		const holder = db.prisma.$transaction(
+			async (tx) => {
+				await db.lockSubject(tx, subject);
+				await new Promise((resolve) => setTimeout(resolve, 400));
+				released = true;
+			},
+			{ timeout: 5000 },
+		);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		const reset = db.repo
+			.resetNickname(key)
+			.then((done) => ({ done, afterRelease: released }));
+
+		await holder;
+		expect(await reset).toEqual({ done: true, afterRelease: true });
 	});
 
 	it("deletes the consent rows with the account and refuses a later change", async () => {

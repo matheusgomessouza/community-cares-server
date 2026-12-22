@@ -167,22 +167,21 @@ const squash = (text: string) => text.replace(/(.)\1+/g, "$1");
 const withLetters = (text: string) =>
 	text.replace(/[0-9]/g, (digit) => LOOKALIKE_DIGITS[digit] ?? digit);
 
-// The words of the key, read with and without the lookalike digits. A run
-// of 1-letter words is 1 more word: "p.u.t.a" spells "puta".
-function words(key: string): Set<string> {
+// Every word of the key and every join of words that stand next to each
+// other, read with and without the lookalike digits. A separator or a digit
+// can split a word anywhere: "p.u.t.a", "Ana_pu.ta" and "pu2ta_Ana" all hold
+// "puta". A key has at most 11 words, so there are at most 66 joins.
+function wordJoins(key: string): Set<string> {
 	const found = new Set<string>();
 	for (const text of [key, withLetters(key)]) {
-		let run = "";
-		for (const word of text.split(/[^a-z]+/).filter(Boolean)) {
-			found.add(word);
-			if (word.length === 1) {
-				run += word;
-				continue;
+		const parts = text.split(/[^a-z]+/).filter(Boolean);
+		for (let start = 0; start < parts.length; start++) {
+			let joined = "";
+			for (let end = start; end < parts.length; end++) {
+				joined += parts[end];
+				found.add(joined);
 			}
-			if (run.length > 1) found.add(run);
-			run = "";
 		}
-		if (run.length > 1) found.add(run);
 	}
 	return found;
 }
@@ -209,8 +208,7 @@ function blocked(key: string): boolean {
 	}
 	if (RESERVED_PARTS.some(contains)) return true;
 	if (OFFENSIVE_PARTS.some(contains)) return true;
-	if (isWord(joined)) return true;
-	return [...words(key)].some(isWord);
+	return [...wordJoins(key)].some(isWord);
 }
 
 // The unique key of a nickname: NFKC, no outer spaces, no accents, lower

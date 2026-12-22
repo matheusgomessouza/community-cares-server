@@ -217,16 +217,26 @@ export class RankingRepository {
 
 	// The owner moderation (ADR-002). The user stays opted in, but a user
 	// with no nickname is out of the ranking. The reset starts new 30 days,
-	// so the user cannot put the same nickname back at once.
+	// so the user cannot put the same nickname back at once. It takes the
+	// lock of the subject: a change that read the user before the reset
+	// would else write a new nickname after it, inside the new 30 days.
 	async resetNickname(key: string, now: Date = new Date()): Promise<boolean> {
-		const { count } = await prisma.user.updateMany({
-			where: { nicknameKey: key },
-			data: {
-				nickname: null,
-				nicknameKey: null,
-				nicknameSetOn: brtDate(now),
-			},
-		});
-		return count > 0;
+		return await prisma.$transaction(async (tx) => {
+			const user = await tx.user.findUnique({
+				where: { nicknameKey: key },
+				select: { id: true, provider: true, providerUserId: true },
+			});
+			if (!user) return false;
+			await lockSubject(tx, `${user.provider}:${user.providerUserId}`);
+			const { count } = await tx.user.updateMany({
+				where: { id: user.id, nicknameKey: key },
+				data: {
+					nickname: null,
+					nicknameKey: null,
+					nicknameSetOn: brtDate(now),
+				},
+			});
+			return count > 0;
+		}, LOCKED_TRANSACTION);
 	}
 }

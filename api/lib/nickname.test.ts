@@ -92,6 +92,16 @@ describe("checkNickname", () => {
 		"Ana.c.u",
 		"pu_ta",
 		"c.u_Rei",
+		"Ana_pu.ta",
+		"pu.ta_Rei",
+		"na.zi_Ana",
+		"pi.ca_Rei",
+		"as.s_Rei",
+		"a.nal_Ana",
+		"ra.pe_Ana",
+		"se.x_Ana",
+		"pu2ta_Ana",
+		"Ana_p0.rra",
 	])("refuses the offensive nickname %s", (input) => {
 		expect(checkNickname(input)).toEqual({
 			ok: false,
@@ -115,6 +125,10 @@ describe("checkNickname", () => {
 		"Assessor",
 		"Ana_C_Lima",
 		"Rota_Azul",
+		"Paula_Cunha",
+		"Maria_Puerta",
+		"Ana_Tita",
+		"Lucas_Pereira",
 	])("accepts the normal nickname %s", (input) => {
 		expect(checkNickname(input)).toMatchObject({ ok: true });
 	});

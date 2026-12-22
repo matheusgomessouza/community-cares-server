@@ -23,6 +23,7 @@ const hoisted = vi.hoisted(() => {
 		recordEvent: vi.fn(),
 		listForUser: vi.fn(),
 		exportForUser: vi.fn(),
+		consentsForUser: vi.fn(),
 	};
 	const tx = {
 		$executeRaw: mocks.executeRaw,
@@ -82,6 +83,15 @@ vi.mock("api/repositories/achievements-repository.js", () => ({
 	UnknownPlaceError: class UnknownPlaceError extends Error {},
 }));
 
+vi.mock("api/repositories/ranking-repository.js", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("api/repositories/ranking-repository.js")
+	>()),
+	RankingRepository: class {
+		consentsForUser = hoisted.consentsForUser;
+	},
+}));
+
 import { logger } from "api/lib/logger.js";
 import {
 	AccountGoneError,
@@ -104,6 +114,10 @@ const account = {
 	approvedSuggestions: 1,
 	filterUseOn: new Date("2026-12-20T00:00:00.000Z"),
 	filterUseCount: 4,
+	nickname: "Ana_Maria",
+	nicknameKey: "ana_maria",
+	nicknameSetOn: new Date("2026-12-21T00:00:00.000Z"),
+	rankingOptIn: true,
 };
 
 let app: Express;
@@ -161,6 +175,13 @@ beforeEach(() => {
 		usageDays: 2,
 	});
 	hoisted.recordEvent.mockResolvedValue({ counted: true, unlocked: [] });
+	hoisted.consentsForUser.mockResolvedValue([
+		{
+			optIn: true,
+			textVersion: "2027-01-10",
+			at: new Date("2027-01-10T15:04:05.000Z"),
+		},
+	]);
 });
 
 afterEach(() => {
@@ -198,7 +219,18 @@ describe("GET /me", () => {
 				approvedSuggestions: 1,
 				filterUseOn: "2026-12-20",
 				filterUseCount: 4,
+				nickname: "Ana_Maria",
+				nicknameKey: "ana_maria",
+				nicknameSetOn: "2026-12-21",
+				rankingOptIn: true,
 			},
+			rankingConsents: [
+				{
+					optIn: true,
+					textVersion: "2027-01-10",
+					at: "2027-01-10T15:04:05.000Z",
+				},
+			],
 			achievements: [
 				{ id: "welcome", catalogVersion: 1, unlockedOn: "2026-12-20" },
 			],
@@ -210,6 +242,7 @@ describe("GET /me", () => {
 			"user-1",
 			"github:12345",
 		);
+		expect(hoisted.consentsForUser).toHaveBeenCalledWith("user-1");
 		expect(hoisted.refreshFindMany).toHaveBeenCalledWith({
 			where: { subject: "github:12345" },
 			select: { tokenHash: true, expiresAt: true },

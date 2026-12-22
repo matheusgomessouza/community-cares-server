@@ -10,3 +10,8 @@ export function isAdultConfirmation(confirmed: unknown, version: unknown) {
 		ADULT_TEXT_VERSIONS.has(version)
 	);
 }
+
+// The ranking opt-in shows a privacy text that waits for the owner OK
+// (ADR-002). While this set is empty, the server refuses every ranking
+// consent, so no user can join the ranking before the text exists.
+export const RANKING_TEXT_VERSIONS: ReadonlySet<string> = new Set<string>();

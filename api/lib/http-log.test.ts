@@ -18,6 +18,9 @@ function appWithCapturedLog() {
 	app.get("/admin-users/password-reset/validate", (_req, res) => {
 		res.status(400).json({ valid: false });
 	});
+	app.put("/me/nickname", express.json(), (_req, res) => {
+		res.status(200).json({ ok: true });
+	});
 	app.post("/auth/refresh", (_req, res) => {
 		res.cookie("refresh", "CANARY-refresh-jwt", { httpOnly: true });
 		res.status(200).json({ ok: true });
@@ -42,6 +45,20 @@ describe("HTTP request log", () => {
 			"/admin-users/password-reset/validate?token=[REDACTED]&lang=en",
 		);
 		expect(entry.req.query).toEqual({ token: "[REDACTED]", lang: "en" });
+	});
+
+	// ADR-002: the nickname and the events travel in the body, because the
+	// request line logs the URL and the headers only.
+	it("does not write the request body", async () => {
+		const { app, lines } = appWithCapturedLog();
+
+		await request(app)
+			.put("/me/nickname")
+			.send({ nickname: "CANARY-nickname" });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(lines.length).toBeGreaterThan(0);
+		expect(lines.join("")).not.toContain("CANARY-nickname");
 	});
 
 	it("does not write a reset token from the Referer header", async () => {

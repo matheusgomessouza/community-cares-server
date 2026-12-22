@@ -20,6 +20,7 @@ import {
 import { dbErrorSummary } from "api/lib/db-error.js";
 import { UsersRepository } from "api/repositories/users-repository.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
+import { RankingRepository } from "api/repositories/ranking-repository.js";
 
 export class MeController {
 	// ADR-002: this answer is the access and portability copy of everything
@@ -32,13 +33,15 @@ export class MeController {
 		const { user } = check;
 		let sessions;
 		let achievements;
+		let consents;
 		try {
-			[sessions, achievements] = await Promise.all([
+			[sessions, achievements, consents] = await Promise.all([
 				new RefreshTokensRepository().listForSubject(check.subject),
 				new AchievementsRepository().exportForUser(
 					user.id,
 					check.subject,
 				),
+				new RankingRepository().consentsForUser(user.id),
 			]);
 		} catch (error) {
 			logger.error({ db: dbErrorSummary(error) }, "GET /me failed");
@@ -67,7 +70,18 @@ export class MeController {
 					? isoDate(user.filterUseOn)
 					: null,
 				filterUseCount: user.filterUseCount,
+				nickname: user.nickname,
+				nicknameKey: user.nicknameKey,
+				nicknameSetOn: user.nicknameSetOn
+					? isoDate(user.nicknameSetOn)
+					: null,
+				rankingOptIn: user.rankingOptIn,
 			},
+			rankingConsents: consents.map((consent) => ({
+				optIn: consent.optIn,
+				textVersion: consent.textVersion,
+				at: consent.at.toISOString(),
+			})),
 			achievements: achievements.unlocks.map((unlock) => ({
 				id: unlock.achievement,
 				catalogVersion: unlock.catalogVersion,

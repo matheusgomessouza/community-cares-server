@@ -349,7 +349,7 @@ describe("PUT /me/ranking/consent", () => {
 			.set("Authorization", await user())
 			.send({ opt_in: true, text_version: "2027-01-10" });
 		expect(res.status).toBe(200);
-		expect(res.body).toEqual({ optIn: true, textVersion: "2027-01-10" });
+		expect(res.body).toEqual({ optIn: true });
 		expect(hoisted.setConsent).toHaveBeenCalledWith(
 			"user-1",
 			"github:12345",
@@ -389,7 +389,7 @@ describe("PUT /me/ranking/consent", () => {
 		expect(hoisted.setConsent).not.toHaveBeenCalled();
 	});
 
-	it("refuses every consent while the ranking text has no version", async () => {
+	it("refuses every opt-in while the ranking text has no version", async () => {
 		hoisted.versions.clear();
 		const res = await request(app)
 			.put("/me/ranking/consent")
@@ -397,6 +397,25 @@ describe("PUT /me/ranking/consent", () => {
 			.send({ opt_in: true, text_version: "2027-01-10" });
 		expect(res.status).toBe(400);
 		expect(hoisted.setConsent).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["an unknown text version", { text_version: "2099-01-01" }],
+		["no text version", {}],
+		["a text version that is not a string", { text_version: 7 }],
+	])("lets the user opt out with %s", async (_case, body) => {
+		hoisted.versions.clear();
+		const res = await request(app)
+			.put("/me/ranking/consent")
+			.set("Authorization", await user())
+			.send({ opt_in: false, ...body });
+		expect(res.status).toBe(200);
+		expect(hoisted.setConsent).toHaveBeenCalledWith(
+			"user-1",
+			"github:12345",
+			false,
+			null,
+		);
 	});
 
 	it("answers 409 without a nickname", async () => {

@@ -203,18 +203,18 @@ router.post(
  *         application/json:
  *           schema:
  *             type: object
- *             required: [opt_in, text_version]
+ *             required: [opt_in]
  *             properties:
  *               opt_in:
  *                 type: boolean
  *               text_version:
  *                 type: string
- *                 description: The version of the ranking text that the app showed
+ *                 description: The version of the ranking text that the app showed. An opt-in needs a known version; an opt-out works without one.
  *     responses:
  *       200:
  *         description: Saved
  *       400:
- *         description: opt_in is not a boolean, or ranking_text_version_unknown
+ *         description: opt_in is not a boolean, or ranking_text_version_unknown for an opt-in
  *       409:
  *         description: nickname_required or ranking_account_too_new
  *       429:

@@ -107,15 +107,17 @@ export class RankingRepository {
 	/**
 	 * Records a consent event only when it changes something: the opt-in
 	 * state, or the text version of an opt-in. A 2nd opt-out, or a 2nd
-	 * opt-in with the same text, adds no row.
+	 * opt-in with the same text, adds no row. An opt-out without a known
+	 * text version records the version of the last opt-in.
 	 */
 	async setConsent(
 		userId: string,
 		subject: string,
 		optIn: boolean,
-		textVersion: string,
+		textVersion: string | null,
 		now: Date = new Date(),
 	): Promise<void> {
+		if (optIn && !textVersion) throw new Error("An opt-in needs a text.");
 		const today = brtDate(now);
 		await prisma.$transaction(async (tx) => {
 			await lockSubject(tx, subject);
@@ -149,7 +151,12 @@ export class RankingRepository {
 				data: { rankingOptIn: optIn },
 			});
 			await tx.rankingConsent.create({
-				data: { userId, optIn, textVersion, at: now },
+				data: {
+					userId,
+					optIn,
+					textVersion: textVersion ?? last?.textVersion ?? "unknown",
+					at: now,
+				},
 			});
 		}, LOCKED_TRANSACTION);
 	}
@@ -209,12 +216,16 @@ export class RankingRepository {
 	}
 
 	// The owner moderation (ADR-002). The user stays opted in, but a user
-	// with no nickname is out of the ranking. nicknameSetOn stays, so the
-	// next nickname waits for the end of the 30 days.
-	async resetNickname(key: string): Promise<boolean> {
+	// with no nickname is out of the ranking. The reset starts new 30 days,
+	// so the user cannot put the same nickname back at once.
+	async resetNickname(key: string, now: Date = new Date()): Promise<boolean> {
 		const { count } = await prisma.user.updateMany({
 			where: { nicknameKey: key },
-			data: { nickname: null, nicknameKey: null },
+			data: {
+				nickname: null,
+				nicknameKey: null,
+				nicknameSetOn: brtDate(now),
+			},
 		});
 		return count > 0;
 	}

@@ -1,6 +1,7 @@
 // ADR-002 nickname rules. The nickname is the only free text that the
-// ranking shows to other users, so the rules keep it short, in Latin
-// letters, and away from personal data, staff names and offensive words.
+// ranking shows to other users, so the rules keep it short, in the letters
+// a to z with or without accents, and away from personal data, staff names
+// and offensive words.
 export const NICKNAME_MIN = 3;
 export const NICKNAME_MAX = 20;
 // A phone number or a CPF needs more digits than this.
@@ -10,11 +11,12 @@ export type NicknameCheck =
 	| { ok: true; nickname: string; key: string }
 	| { ok: false; code: "nickname_invalid" | "nickname_not_allowed" };
 
-// Words of Latin letters or digits with 1 separator between 2 words. Latin
-// only: a Cyrillic "а" looks like a Latin "a" and would copy a nickname that
-// the unique key cannot see.
-const SHAPE = /^[\p{Script=Latin}0-9]+(?:[ ._-][\p{Script=Latin}0-9]+)*$/u;
-const LETTER = /\p{Script=Latin}/u;
+// Words of letters or digits with 1 separator between 2 words, checked
+// without the accents. Each letter must be a to z under its accents, so
+// "João" passes, but a Cyrillic "а" or a dotless "ı" does not: they look
+// like "a" and "i" and would get past the word lists and the unique key.
+const SHAPE = /^[a-z0-9]+(?:[ ._-][a-z0-9]+)*$/i;
+const LETTER = /[a-z]/i;
 
 // Staff and system names: a user must not look like the team.
 const RESERVED_PARTS = [
@@ -161,28 +163,61 @@ function withoutAccents(text: string): string {
 	return text.normalize("NFD").replace(/\p{M}/gu, "");
 }
 
-// "F.u-c_k", "sh1t" and "fuuuck" must meet the same word as "fuck".
-function blocked(key: string): boolean {
-	const plain = withoutAccents(key);
-	const joined = plain
-		.replace(/[0-9]/g, (digit) => LOOKALIKE_DIGITS[digit] ?? digit)
-		.replace(/[ ._-]/g, "");
-	const squashed = joined.replace(/(.)\1+/g, "$1");
-	const contains = (part: string) =>
-		joined.includes(part) || squashed.includes(part);
+const squash = (text: string) => text.replace(/(.)\1+/g, "$1");
+const withLetters = (text: string) =>
+	text.replace(/[0-9]/g, (digit) => LOOKALIKE_DIGITS[digit] ?? digit);
 
-	if (RESERVED_WHOLE.includes(joined)) return true;
-	if (RESERVED_PARTS.some(contains)) return true;
-	if (OFFENSIVE_PARTS.some(contains)) return true;
-
-	const words = plain.split(/[^\p{L}]+/u).filter(Boolean);
-	return words.some((word) => OFFENSIVE_WORDS.includes(word));
+// The words of the key, read with and without the lookalike digits. A run
+// of 1-letter words is 1 more word: "p.u.t.a" spells "puta".
+function words(key: string): Set<string> {
+	const found = new Set<string>();
+	for (const text of [key, withLetters(key)]) {
+		let run = "";
+		for (const word of text.split(/[^a-z]+/).filter(Boolean)) {
+			found.add(word);
+			if (word.length === 1) {
+				run += word;
+				continue;
+			}
+			if (run.length > 1) found.add(run);
+			run = "";
+		}
+		if (run.length > 1) found.add(run);
+	}
+	return found;
 }
 
-// The unique key of a nickname: NFKC, no outer spaces, lower case. The
-// admin reset finds a nickname with the same key.
+// "F.u-c_k", "sh1t" and "fuuuck" must meet the same word as "fuck", and
+// "c.u" and "puuuta" the same whole word as "cu" and "puta". A whole word
+// is compared as written and with its repeated letters squashed, but the
+// list word is not squashed: "as" must not meet "ass".
+function blocked(key: string): boolean {
+	const joined = withLetters(key).replace(/[ ._-]/g, "");
+	const squashed = squash(joined);
+	const contains = (part: string) =>
+		joined.includes(part) || squashed.includes(part);
+	const isWord = (text: string) =>
+		OFFENSIVE_WORDS.includes(text) ||
+		OFFENSIVE_WORDS.includes(squash(text));
+
+	if (
+		RESERVED_WHOLE.some(
+			(name) => joined === name || squashed === squash(name),
+		)
+	) {
+		return true;
+	}
+	if (RESERVED_PARTS.some(contains)) return true;
+	if (OFFENSIVE_PARTS.some(contains)) return true;
+	if (isWord(joined)) return true;
+	return [...words(key)].some(isWord);
+}
+
+// The unique key of a nickname: NFKC, no outer spaces, no accents, lower
+// case. "Joao" and "João" get 1 key, so a user cannot copy the nickname of
+// another user with an accent. The admin reset finds a nickname by key.
 export function nicknameKey(nickname: string): string {
-	return nickname.normalize("NFKC").trim().toLowerCase();
+	return withoutAccents(nickname.normalize("NFKC").trim()).toLowerCase();
 }
 
 export function checkNickname(input: unknown): NicknameCheck {
@@ -192,18 +227,22 @@ export function checkNickname(input: unknown): NicknameCheck {
 		return { ok: false, code: "nickname_invalid" };
 	}
 	const nickname = input.normalize("NFKC").trim();
+	const base = withoutAccents(nickname);
 	const length = [...nickname].length;
 	if (
 		length < NICKNAME_MIN ||
 		length > NICKNAME_MAX ||
-		!SHAPE.test(nickname) ||
-		!LETTER.test(nickname) ||
-		(nickname.match(/[0-9]/g)?.length ?? 0) > NICKNAME_MAX_DIGITS
+		// A mark that NFKC cannot join to its letter stays apart: the
+		// stacked marks of "zalgo" text.
+		/\p{M}/u.test(nickname) ||
+		!SHAPE.test(base) ||
+		!LETTER.test(base) ||
+		(base.match(/[0-9]/g)?.length ?? 0) > NICKNAME_MAX_DIGITS
 	) {
 		return { ok: false, code: "nickname_invalid" };
 	}
 
-	const key = nickname.toLowerCase();
+	const key = nicknameKey(nickname);
 	if (blocked(key)) return { ok: false, code: "nickname_not_allowed" };
 	return { ok: true, nickname, key };
 }

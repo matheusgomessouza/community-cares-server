@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { checkNickname, nicknameKey } from "./nickname.js";
 
 describe("checkNickname", () => {
-	it("keeps the NFKC form and gives a lower case key", () => {
+	it("keeps the NFKC form and gives a lower case key without accents", () => {
 		expect(checkNickname("  Ｊｏãｏ_Silva ")).toEqual({
 			ok: true,
 			nickname: "João_Silva",
-			key: "joão_silva",
+			key: "joao_silva",
 		});
 	});
 
@@ -20,10 +20,6 @@ describe("checkNickname", () => {
 		expect(checkNickname("a".repeat(21))).toMatchObject({
 			code: "nickname_invalid",
 		});
-		// U+1DF00 is 1 Latin letter in 2 UTF-16 units: 20 characters.
-		expect(checkNickname(`${"a".repeat(19)}\u{1DF00}`)).toMatchObject({
-			ok: true,
-		});
 		// NFKC turns the ligature into 2 letters: "ﬁ" + 19 = 21.
 		expect(checkNickname(`ﬁ${"a".repeat(19)}`)).toMatchObject({
 			code: "nickname_invalid",
@@ -32,6 +28,9 @@ describe("checkNickname", () => {
 
 	it.each([
 		["a Cyrillic letter that looks Latin", "Аna"],
+		["a dotless i that looks like i", "Admın"],
+		["a Latin letter that is not a to z under its accents", "Łukasz"],
+		["a mark that no letter takes", "Ana\u0301\u0301"],
 		["an emoji", "Ana😀"],
 		["2 separators together", "Ana__Maria"],
 		["a separator at the end", "Ana_"],
@@ -59,6 +58,8 @@ describe("checkNickname", () => {
 		"CommunityCares",
 		"Moderador",
 		"root",
+		"Roooot",
+		"sisteeema",
 		"Anônimo",
 	])("refuses the staff or system name %s", (input) => {
 		expect(checkNickname(input)).toEqual({
@@ -79,6 +80,18 @@ describe("checkNickname", () => {
 		"cu_de_ferro",
 		"Viado",
 		"nazi",
+		"n.a.z.i",
+		"c.u",
+		"c_u",
+		"cuu",
+		"p.u.t.a",
+		"puuuta",
+		"pu7a",
+		"p.i.c.a",
+		"a.n.a.l",
+		"Ana.c.u",
+		"pu_ta",
+		"c.u_Rei",
 	])("refuses the offensive nickname %s", (input) => {
 		expect(checkNickname(input)).toEqual({
 			ok: false,
@@ -98,6 +111,10 @@ describe("checkNickname", () => {
 		"Ana Maria",
 		"joao.silva",
 		"Maria-2026",
+		"as_flores",
+		"Assessor",
+		"Ana_C_Lima",
+		"Rota_Azul",
 	])("accepts the normal nickname %s", (input) => {
 		expect(checkNickname(input)).toMatchObject({ ok: true });
 	});
@@ -106,6 +123,7 @@ describe("checkNickname", () => {
 describe("nicknameKey", () => {
 	it("gives the key of checkNickname, also for a blocked nickname", () => {
 		expect(nicknameKey(" ＡＮＡ ")).toBe("ana");
+		expect(nicknameKey("João")).toBe(nicknameKey("joao"));
 		expect(nicknameKey("Fuckboy")).toBe("fuckboy");
 	});
 });

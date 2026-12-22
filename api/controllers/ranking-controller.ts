@@ -80,7 +80,7 @@ export class RankingController {
 			return res.status(400).json({
 				message:
 					check.code === "nickname_invalid"
-						? "Error: Use 3 to 20 Latin letters or digits, with at most 4 digits and 1 space, dot, hyphen or underscore between words."
+						? "Error: Use 3 to 20 letters a to z, with or without accents, or digits. Use at most 4 digits and 1 space, dot, hyphen or underscore between words."
 						: "Error: Choose another nickname.",
 				code: check.code,
 			});
@@ -140,10 +140,14 @@ export class RankingController {
 				message: "Error: opt_in must be true or false.",
 			});
 		}
-		if (
-			typeof textVersion !== "string" ||
-			!RANKING_TEXT_VERSIONS.has(textVersion)
-		) {
+		const knownVersion =
+			typeof textVersion === "string" &&
+			RANKING_TEXT_VERSIONS.has(textVersion)
+				? textVersion
+				: null;
+		// The opt-out must always work (ADR-002), also from an app that
+		// shows a text version that this server does not know.
+		if (optIn && !knownVersion) {
 			return res.status(400).json({
 				message: "Error: text_version does not match a ranking text.",
 				code: "ranking_text_version_unknown",
@@ -155,9 +159,9 @@ export class RankingController {
 				user.id,
 				subject,
 				optIn,
-				textVersion,
+				knownVersion,
 			);
-			return res.status(200).json({ optIn, textVersion });
+			return res.status(200).json({ optIn });
 		} catch (error) {
 			if (error instanceof AccountGoneError) {
 				const gone = noAccount();

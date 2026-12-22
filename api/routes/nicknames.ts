@@ -19,7 +19,7 @@ const resetLimiter = createRateLimiter({
  * /nicknames/reset:
  *   post:
  *     summary: Remove a nickname from the ranking (owner moderation)
- *     description: The nickname travels in the body, so the request log does not show it. The user can choose a new nickname 30 days after the last change.
+ *     description: The nickname travels in the body, so the request log does not show it. The reset starts new 30 days before the user can choose a nickname again.
  *     tags: [Nicknames]
  *     security:
  *       - BearerAuth: []

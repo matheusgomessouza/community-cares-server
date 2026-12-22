@@ -32,9 +32,20 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 	// 15:00 UTC is 12:00 in Brazil: the same day in both.
 	const at = (iso: string) => new Date(`${iso}T15:00:00.000Z`);
 	const name = () => `n${Math.floor(Math.random() * 1e9)}`;
-	// rowsOfMonth reads every user of the database. A year of its own keeps
-	// the rows of an earlier run out of the months of this run.
 	const year = 2100 + Math.floor(Math.random() * 7000);
+	// rowsOfMonth reads every user of the database, also the users of an
+	// earlier run, so a test checks the rows of its own users only.
+	const rowsOf = async (
+		db: Loaded,
+		range: ReturnType<Loaded["monthRange"]>,
+		today: Date,
+		users: { user: { id: string } }[],
+	) => {
+		const ids = new Set(users.map(({ user }) => user.id));
+		return (await db.repo.rowsOfMonth(range, today)).filter((row) =>
+			ids.has(row.userId),
+		);
+	};
 
 	async function account(
 		db: Loaded,
@@ -264,6 +275,18 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 		});
 	});
 
+	it("records the text of the last opt-in for an opt-out without a known text", async () => {
+		const db = await load();
+		const { user, subject } = await ranked(db, []);
+
+		await db.repo.setConsent(user.id, subject, false, null);
+
+		expect(await consents(db, user.id)).toEqual([
+			{ optIn: true, textVersion: "v1" },
+			{ optIn: false, textVersion: "v1" },
+		]);
+	});
+
 	it("lets a user without a nickname or a known age opt out", async () => {
 		const db = await load();
 		const { user, subject } = await ranked(db, []);
@@ -303,7 +326,8 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 			data: { rankingEligibleOn: day(`${year}-06-16`) },
 		});
 
-		const juneRows = await db.repo.rowsOfMonth(june, today);
+		const all = [inside, out, reset, young];
+		const juneRows = await rowsOf(db, june, today, all);
 		expect(juneRows).toEqual([
 			{
 				userId: inside.user.id,
@@ -313,7 +337,7 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 				nicknameKey: inside.nickname,
 			},
 		]);
-		const mayRows = await db.repo.rowsOfMonth(may, today);
+		const mayRows = await rowsOf(db, may, today, all);
 		expect(mayRows.map((row) => row.achievement)).toEqual(["guide"]);
 	});
 
@@ -322,14 +346,14 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 		const today = day(`${year}-11-10`);
 		const october = db.monthRange(today, -1);
 		const user = await ranked(db, [["welcome", `${year}-10-20`]]);
-		expect(await db.repo.rowsOfMonth(october, today)).toHaveLength(1);
+		expect(await rowsOf(db, october, today, [user])).toHaveLength(1);
 
 		await db.repo.setConsent(user.user.id, user.subject, false, "v1");
 
-		expect(await db.repo.rowsOfMonth(october, today)).toEqual([]);
+		expect(await rowsOf(db, october, today, [user])).toEqual([]);
 	});
 
-	it("resets a nickname, frees it, and keeps the 30 days of its owner", async () => {
+	it("resets a nickname, frees it, and starts new 30 days for its owner", async () => {
 		const db = await load();
 		const owner = await account(db);
 		const other = await account(db);
@@ -342,21 +366,27 @@ describe.skipIf(!url)("RankingRepository on Postgres", () => {
 			at("2031-09-01"),
 		);
 
-		expect(await db.repo.resetNickname(key)).toBe(true);
+		// The last change is older than 30 days, so only the reset stops the
+		// same nickname from coming back at once.
+		expect(await db.repo.resetNickname(key, at("2031-12-01"))).toBe(true);
 		expect(await db.repo.resetNickname(key)).toBe(false);
+		const again = await db.repo
+			.setNickname(
+				owner.user.id,
+				owner.subject,
+				key,
+				key,
+				at("2031-12-02"),
+			)
+			.catch((error: unknown) => error);
+		expect(again).toBeInstanceOf(db.errors.NicknameTooSoonError);
+		expect((again as { changeOn: Date }).changeOn).toEqual(
+			day("2031-12-31"),
+		);
 
 		await expect(
 			db.repo.setNickname(other.user.id, other.subject, key, key),
 		).resolves.toMatchObject({ nickname: key });
-		await expect(
-			db.repo.setNickname(
-				owner.user.id,
-				owner.subject,
-				"Novo",
-				name(),
-				at("2031-09-02"),
-			),
-		).rejects.toBeInstanceOf(db.errors.NicknameTooSoonError);
 	});
 
 	it("deletes the consent rows with the account and refuses a later change", async () => {

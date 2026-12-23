@@ -257,6 +257,18 @@ function databaseDown() {
 	);
 }
 
+const ADULT_CONFIRMATION = {
+	adult_confirmed: true,
+	adult_text_version: "2026-12-19",
+};
+const WITHOUT_ADULT_CONFIRMATION = [
+	{},
+	{ adult_confirmed: false, adult_text_version: "2026-12-19" },
+	{ adult_confirmed: "true", adult_text_version: "2026-12-19" },
+	{ adult_confirmed: true },
+	{ adult_confirmed: true, adult_text_version: "1999-01-01" },
+];
+
 let app: Express;
 let exchangeCodeGithub: (
 	code: string,
@@ -442,20 +454,16 @@ describe("POST /authenticate", () => {
 		);
 	});
 
-	it("refuses a mobile sign-in without the 18+ confirmation", async () => {
-		for (const body of [
-			{},
-			{ adult_confirmed: false, adult_text_version: "2026-12-19" },
-			{ adult_confirmed: "true", adult_text_version: "2026-12-19" },
-			{ adult_confirmed: true },
-			{ adult_confirmed: true, adult_text_version: "1999-01-01" },
-		]) {
-			const res = await request(app)
-				.post("/users/authenticate/github")
-				.send({ code: "valid-code", env: "mobile", ...body });
+	it("refuses an app or website sign-in without the 18+ confirmation", async () => {
+		for (const env of ["mobile", "web"]) {
+			for (const body of WITHOUT_ADULT_CONFIRMATION) {
+				const res = await request(app)
+					.post("/users/authenticate/github")
+					.send({ code: "valid-code", env, ...body });
 
-			expect(res.status).toBe(400);
-			expect(res.body.code).toBe("adult_confirmation_required");
+				expect(res.status).toBe(400);
+				expect(res.body.code).toBe("adult_confirmation_required");
+			}
 		}
 		// The code stays unused, so GitHub never gives a token for it.
 		expect(exchangeCodeGithub).not.toHaveBeenCalled();
@@ -620,7 +628,7 @@ describe("POST /authenticate", () => {
 
 		const res = await request(app)
 			.post("/users/authenticate/github")
-			.send({ code: "valid-code", env: "web" });
+			.send({ code: "valid-code", env: "web", ...ADULT_CONFIRMATION });
 
 		expect(res.status).toBe(200);
 		expect(hoisted.userUpsert).not.toHaveBeenCalled();
@@ -805,7 +813,7 @@ describe("POST /authenticate-google", () => {
 
 		const res = await request(app)
 			.post("/users/authenticate/google")
-			.send({ code: "valid-code" });
+			.send({ code: "valid-code", ...ADULT_CONFIRMATION });
 
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({
@@ -821,6 +829,20 @@ describe("POST /authenticate-google", () => {
 			"google:123",
 			null,
 		);
+	});
+
+	it("refuses a Google sign-in without the 18+ confirmation", async () => {
+		for (const body of WITHOUT_ADULT_CONFIRMATION) {
+			const res = await request(app)
+				.post("/users/authenticate/google")
+				.send({ code: "valid-code", env: "web", ...body });
+
+			expect(res.status).toBe(400);
+			expect(res.body.code).toBe("adult_confirmation_required");
+		}
+		// The code stays unused, so Google never gives a token for it.
+		expect(exchangeCodeGoogle).not.toHaveBeenCalled();
+		expect(hoisted.refreshSave).not.toHaveBeenCalled();
 	});
 
 	it("logs only the error summary when the Google session save fails", async () => {
@@ -840,7 +862,7 @@ describe("POST /authenticate-google", () => {
 
 		const res = await request(app)
 			.post("/users/authenticate/google")
-			.send({ code: "valid-code" });
+			.send({ code: "valid-code", env: "web", ...ADULT_CONFIRMATION });
 
 		expect(res.status).toBe(500);
 		expect(res.body).toEqual({ message: "Failed to save the session" });
@@ -854,7 +876,7 @@ describe("POST /authenticate-google", () => {
 
 		const res = await request(app)
 			.post("/users/authenticate/google")
-			.send({ code: "bad-code" });
+			.send({ code: "bad-code", env: "web", ...ADULT_CONFIRMATION });
 
 		expect(res.status).toBe(500);
 		expect(res.body).toEqual({

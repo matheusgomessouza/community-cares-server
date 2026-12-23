@@ -39,6 +39,22 @@ function rankingEligibleOn(createdAt: string | undefined): Date | null {
 	return brtDate(new Date(created + RANKING_MIN_ACCOUNT_AGE_MS));
 }
 
+// ADR-002 makes the whole service 18+: the app and the website. The check runs
+// before the code exchange, so the provider never gives a token for the code of
+// an unconfirmed sign-in.
+function refuseWithoutAdultConfirmation(
+	confirmed: unknown,
+	version: unknown,
+	res: Response,
+): boolean {
+	if (isAdultConfirmation(confirmed, version)) return false;
+	res.status(400).json({
+		message: "Confirm that you are 18 or older.",
+		code: "adult_confirmation_required",
+	});
+	return true;
+}
+
 type GitHubEmailResponse = {
 	email?: string | null;
 	primary?: boolean;
@@ -187,19 +203,18 @@ export class UsersController {
 			return res.status(400).json({ message: "Code is required" });
 		}
 
-		// Every sign-in that is not the website uses the mobile OAuth App.
-		// ADR-002 makes the whole mobile app 18+, so the check comes before
-		// the code exchange.
-		const isMobile = env !== "web";
 		if (
-			isMobile &&
-			!isAdultConfirmation(adult_confirmed, adult_text_version)
+			refuseWithoutAdultConfirmation(
+				adult_confirmed,
+				adult_text_version,
+				res,
+			)
 		) {
-			return res.status(400).json({
-				message: "Confirm that you are 18 or older.",
-				code: "adult_confirmation_required",
-			});
+			return;
 		}
+
+		// Every sign-in that is not the website uses the mobile OAuth App.
+		const isMobile = env !== "web";
 
 		try {
 			const response = (await exchangeCodeGithub(
@@ -235,6 +250,8 @@ export class UsersController {
 					.json({ message: "Failed to fetch GitHub profile" });
 			}
 
+			// The website has no account record, so the server keeps no 18+
+			// confirmation for a website sign-in. It only checks it above.
 			let accountId: string | null = null;
 			if (isMobile) {
 				try {
@@ -375,10 +392,19 @@ export class UsersController {
 	}
 
 	async authenticateWithGoogle(req: Request, res: Response) {
-		const { code, env } = req.body;
+		const { code, env, adult_confirmed, adult_text_version } = req.body;
 
 		if (!code) {
 			return res.status(400).json({ message: "Code is required" });
+		}
+		if (
+			refuseWithoutAdultConfirmation(
+				adult_confirmed,
+				adult_text_version,
+				res,
+			)
+		) {
+			return;
 		}
 
 		try {

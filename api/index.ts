@@ -115,6 +115,12 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *         env:
  *           type: string
  *           description: Optional environment/channel identifier.
+ *         adult_confirmed:
+ *           type: boolean
+ *           description: Must be true. The person confirmed 18 or older (ADR-002).
+ *         adult_text_version:
+ *           type: string
+ *           description: Version of the 18+ text that the person confirmed.
  *     PendingLocationInput:
  *       type: object
  *       required: [name, type, address, contact, coords, provider]

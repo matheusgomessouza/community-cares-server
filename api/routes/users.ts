@@ -30,6 +30,8 @@ const signInLimiter = createRateLimiter({
  *     responses:
  *       200:
  *         description: OAuth exchange successful
+ *       400:
+ *         description: Code missing, or no 18+ confirmation (code adult_confirmation_required)
  *       500:
  *         description: Failed to exchange code
  */
@@ -56,6 +58,8 @@ router.post(
  *     responses:
  *       200:
  *         description: OAuth exchange successful
+ *       400:
+ *         description: Code missing, or no 18+ confirmation (code adult_confirmation_required)
  *       500:
  *         description: Failed to exchange code
  */

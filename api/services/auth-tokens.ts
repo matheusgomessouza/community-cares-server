@@ -27,15 +27,16 @@ if (!rawRefreshSecret) {
 }
 const refreshSecret = new TextEncoder().encode(rawRefreshSecret);
 
-// A warning and not a stop: the length of the production secrets is not
-// known, and a stop would take the API down on deploy. The message has no
-// part of a secret.
-for (const warning of secretWarnings(
-	rawAccessSecret,
-	envs.REFRESH_SECRET_KEY,
-)) {
+// Only production stops, because a local or test secret signs no real session.
+// The messages have no part of a secret, so the stop can print them.
+const weakSecrets = secretWarnings(rawAccessSecret, envs.REFRESH_SECRET_KEY);
+if (weakSecrets.length > 0 && process.env.NODE_ENV === "production") {
+	throw new Error(`Weak JWT secrets: ${weakSecrets.join("; ")}`);
+}
+for (const warning of weakSecrets) {
 	logger.warn(warning);
 }
+
 export async function createAccessToken(payload: jose.JWTPayload = {}) {
 	return await new jose.SignJWT(payload)
 		.setProtectedHeader({ alg: "HS256", typ: ACCESS_TOKEN_TYP })

@@ -48,6 +48,12 @@ export async function lockSubject(
 // parallel refreshes of 1 subject wait for each other on the lock.
 export const LOCKED_TRANSACTION = { maxWait: 5000, timeout: 10000 };
 
+// A sign-in adds a row and the login limit counts per address only, so
+// without a cap 1 account could fill the table and the GET /me answer. A
+// refresh moves the expiry forward, so the earliest expiry is the session
+// that went longest without use.
+export const MAX_SESSIONS_PER_SUBJECT = 10;
+
 export class RefreshTokensRepository {
 	// accountId links the session to a mobile account. When DELETE /me runs
 	// first, Postgres refuses the insert with P2003 (isAccountGone); when the
@@ -62,14 +68,36 @@ export class RefreshTokensRepository {
 		await prisma.refreshToken.deleteMany({
 			where: { expiresAt: { lte: new Date() } },
 		});
-		await prisma.refreshToken.create({
-			data: {
-				tokenHash: hashRefreshToken(token),
-				subject: subject ?? null,
-				expiresAt: expiry,
-				userId: accountId ?? null,
-			},
-		});
+		const data = {
+			tokenHash: hashRefreshToken(token),
+			subject: subject ?? null,
+			expiresAt: expiry,
+			userId: accountId ?? null,
+		};
+		if (!subject) {
+			await prisma.refreshToken.create({ data });
+			return;
+		}
+
+		// The lock stops 2 parallel sign-ins from each counting the rows
+		// without the row of the other and keeping 11.
+		await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, subject);
+			await tx.refreshToken.create({ data });
+			// The new session is left out of the order, so a sign-in never
+			// ends its own session, even when an old row expires later.
+			const surplus = await tx.refreshToken.findMany({
+				where: { subject, tokenHash: { not: data.tokenHash } },
+				select: { tokenHash: true },
+				orderBy: [{ expiresAt: "desc" }, { tokenHash: "asc" }],
+				skip: MAX_SESSIONS_PER_SUBJECT - 1,
+			});
+			await tx.refreshToken.deleteMany({
+				where: {
+					tokenHash: { in: surplus.map((row) => row.tokenHash) },
+				},
+			});
+		}, LOCKED_TRANSACTION);
 	}
 
 	async revoke(token: string) {

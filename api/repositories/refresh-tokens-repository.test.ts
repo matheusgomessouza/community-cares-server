@@ -8,9 +8,15 @@ type Row = {
 	userId: string | null;
 };
 type Where = {
-	tokenHash?: string;
+	tokenHash?: string | { not?: string; in?: string[] };
 	subject?: string;
 	expiresAt?: { gt?: Date; lte?: Date };
+};
+type Order = Partial<Record<"expiresAt" | "tokenHash", "asc" | "desc">>;
+type FindMany = {
+	where: Where;
+	orderBy?: Order | Order[];
+	skip?: number;
 };
 
 // The fake applies the same filters as Postgres for the calls that the
@@ -18,8 +24,16 @@ type Where = {
 // database.
 const hoisted = vi.hoisted(() => {
 	const rows = new Map<string, Row>();
+	const hashMatches = (hash: string, filter: Where["tokenHash"]) => {
+		if (filter === undefined) return true;
+		if (typeof filter === "string") return hash === filter;
+		return (
+			(filter.not === undefined || hash !== filter.not) &&
+			(filter.in === undefined || filter.in.includes(hash))
+		);
+	};
 	const matches = (row: Row, where: Where) =>
-		(where.tokenHash === undefined || row.tokenHash === where.tokenHash) &&
+		hashMatches(row.tokenHash, where.tokenHash) &&
 		(where.subject === undefined || row.subject === where.subject) &&
 		(where.expiresAt?.gt === undefined ||
 			row.expiresAt > where.expiresAt.gt) &&
@@ -44,9 +58,23 @@ const hoisted = vi.hoisted(() => {
 			async ({ where }: { where: { tokenHash: string } }) =>
 				rows.get(where.tokenHash) ?? null,
 		),
-		findMany: vi.fn(async ({ where }: { where: Where }) =>
-			[...rows.values()].filter((row) => matches(row, where)),
-		),
+		findMany: vi.fn(async ({ where, orderBy = [], skip = 0 }: FindMany) => {
+			const found = [...rows.values()].filter((row) =>
+				matches(row, where),
+			);
+			found.sort((a, b) => {
+				for (const order of [orderBy].flat()) {
+					const [key, direction] = Object.entries(order)[0] as [
+						"expiresAt" | "tokenHash",
+						"asc" | "desc",
+					];
+					const diff = a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0;
+					if (diff !== 0) return direction === "asc" ? diff : -diff;
+				}
+				return 0;
+			});
+			return found.slice(skip);
+		}),
 	};
 	const executeRaw = vi.fn(async () => 1);
 	return { rows, refreshToken, executeRaw };
@@ -135,7 +163,8 @@ describe("RefreshTokensRepository", () => {
 		expect(
 			await repo.rotate("unknown", await token("user-a"), "user-a"),
 		).toBeNull();
-		expect(hoisted.executeRaw).toHaveBeenCalledTimes(3);
+		// 1 lock for the save and 1 for each of the 3 rotations.
+		expect(hoisted.executeRaw).toHaveBeenCalledTimes(4);
 		expect(hoisted.rows.size).toBe(1);
 	});
 
@@ -177,6 +206,40 @@ describe("RefreshTokensRepository", () => {
 			hashRefreshToken(mine),
 		]);
 		expect(JSON.stringify(sessions)).not.toContain(mine);
+	});
+
+	it("keeps the 10 sessions of a subject that expire last", async () => {
+		const repo = new RefreshTokensRepository();
+		const oldest = await token("github:42", "20d");
+		await repo.save(oldest, "github:42");
+		for (let day = 21; day <= 29; day++) {
+			await repo.save(await token("github:42", `${day}d`), "github:42");
+		}
+		await repo.save(await token("github:7", "1d"), "github:7");
+		const latest = await token("github:42", "30d");
+
+		await repo.save(latest, "github:42");
+
+		const sessions = await repo.listForSubject("github:42");
+		expect(sessions).toHaveLength(10);
+		expect(sessions.map((row) => row.tokenHash)).not.toContain(
+			hashRefreshToken(oldest),
+		);
+		expect(await repo.isRevoked(latest)).toBe(false);
+		expect(await repo.listForSubject("github:7")).toHaveLength(1);
+	});
+
+	it("never ends the session that the sign-in creates", async () => {
+		const repo = new RefreshTokensRepository();
+		for (let i = 0; i < 10; i++) {
+			await repo.save(await token("github:42", "40d"), "github:42");
+		}
+		const signIn = await token("github:42", "30d");
+
+		await repo.save(signIn, "github:42");
+
+		expect(await repo.listForSubject("github:42")).toHaveLength(10);
+		expect(await repo.isRevoked(signIn)).toBe(false);
 	});
 
 	it("does not give an expired token to a refresh", async () => {

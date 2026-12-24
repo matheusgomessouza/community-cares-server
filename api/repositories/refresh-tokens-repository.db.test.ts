@@ -205,4 +205,18 @@ describe.skipIf(!url)("RefreshTokensRepository on Postgres", () => {
 		expect(await repo.isRevoked(refresh)).toBe(true);
 		await prisma.$disconnect();
 	});
+
+	it("keeps 10 sessions after 20 parallel sign-ins of 1 subject", async () => {
+		const { prisma, repo } = await load();
+		const subject = "github:session-cap";
+		await prisma.refreshToken.deleteMany({ where: { subject } });
+		const tokens = await Promise.all(
+			Array.from({ length: 20 }, () => token(subject)),
+		);
+
+		await Promise.all(tokens.map((refresh) => repo.save(refresh, subject)));
+
+		expect(await rowsOf(prisma, subject)).toBe(10);
+		await prisma.$disconnect();
+	});
 });

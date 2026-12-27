@@ -2275,6 +2275,33 @@ describe("DELETE /pending-locations/:id with an id that is not plain digits", ()
 	);
 });
 
+describe("session refresh rate limit", () => {
+	it("blocks the 31st refresh of 1 address in 1 minute and not the other addresses", async () => {
+		const previous = process.env.NODE_ENV;
+		// The limiter skips requests in the test env.
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (ip: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", ip)
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh("203.0.113.21")).status).toBe(401);
+			}
+			const blocked = await refresh("203.0.113.21");
+			expect(blocked.status).toBe(429);
+			expect(blocked.body).toEqual({
+				message: "Too many requests. Try again later.",
+			});
+			expect((await refresh("203.0.113.22")).status).toBe(401);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+});
+
 describe("admin sign-in rate limit", () => {
 	it("blocks the 11th failed sign-in of 1 client and not the other clients", async () => {
 		const previous = process.env.NODE_ENV;

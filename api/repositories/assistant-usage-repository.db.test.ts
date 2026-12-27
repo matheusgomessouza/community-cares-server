@@ -12,10 +12,12 @@ describe.skipIf(!url)("AssistantUsageRepository on Postgres", () => {
 			"./assistant-usage-repository.js"
 		);
 		const { UsersRepository } = await import("./users-repository.js");
+		const { lockSubject } = await import("./refresh-tokens-repository.js");
 		return {
 			prisma: new PrismaClient(),
 			repo: new AssistantUsageRepository(),
 			users: new UsersRepository(),
+			lockSubject,
 		};
 	}
 
@@ -97,6 +99,63 @@ describe.skipIf(!url)("AssistantUsageRepository on Postgres", () => {
 		);
 		expect(await counts()).toEqual({ users: 0, app: [0] });
 	});
+
+	// Resolves when another transaction has the lock of the subject.
+	async function holdLock(subject: string) {
+		let release: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let held: Promise<void> = Promise.resolve();
+		await new Promise<void>((locked, failed) => {
+			held = loaded.prisma.$transaction(async (tx) => {
+				await loaded.lockSubject(tx, subject);
+				locked();
+				await gate;
+			});
+			held.catch(failed);
+		});
+		return async () => {
+			release();
+			await held;
+		};
+	}
+
+	it.each([
+		["claim", 1],
+		["refund", 0],
+	] as const)(
+		"makes the %s wait for the lock of the subject",
+		async (method, after) => {
+			const { id, subject } = await person(9504);
+			const day =
+				method === "refund"
+					? ((await loaded.repo.claim(id, subject, 45)) as Date)
+					: undefined;
+			const before = await counts();
+
+			const release = await holdLock(subject);
+			let finished = false;
+			const running = (
+				day
+					? loaded.repo.refund(id, subject, day)
+					: loaded.repo.claim(id, subject, 45)
+			).finally(() => {
+				finished = true;
+			});
+			try {
+				await new Promise((resolve) => setTimeout(resolve, 300));
+				expect(finished).toBe(false);
+				expect(await counts()).toEqual(before);
+			} finally {
+				await release();
+				await running;
+			}
+
+			expect(await counts()).toEqual({ users: after, app: [after] });
+		},
+		15_000,
+	);
 
 	it("deletes the rows of the days before today", async () => {
 		const { id, subject } = await person(9502);

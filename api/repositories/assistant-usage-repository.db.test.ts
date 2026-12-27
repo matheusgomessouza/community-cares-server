@@ -120,6 +120,10 @@ describe.skipIf(!url)("AssistantUsageRepository on Postgres", () => {
 		await addOld();
 		await loaded.repo.refund(id, subject, old);
 		expect(await counts()).toEqual({ users: 1, app: [1] });
+
+		await addOld();
+		await loaded.repo.deleteOldDays();
+		expect(await counts()).toEqual({ users: 1, app: [1] });
 	});
 
 	it("loses the usage rows with DELETE /me and keeps the app total", async () => {

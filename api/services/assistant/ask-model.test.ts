@@ -9,9 +9,12 @@ const MESSAGES = [
 
 const fetchMock = vi.fn();
 
-function answer(content: unknown, model = "answered-model") {
+function answer(content: unknown, finish_reason = "stop") {
 	return new Response(
-		JSON.stringify({ model, choices: [{ message: { content } }] }),
+		JSON.stringify({
+			model: "answered-model",
+			choices: [{ message: { content }, finish_reason }],
+		}),
 	);
 }
 
@@ -71,7 +74,8 @@ describe("askModel", () => {
 			authorization: "Bearer groq-key",
 			body: {
 				model: "groq-2",
-				max_tokens: 300,
+				max_completion_tokens: 1024,
+				include_reasoning: false,
 				temperature: 0.2,
 				messages: MESSAGES,
 			},
@@ -91,7 +95,8 @@ describe("askModel", () => {
 			authorization: "Bearer openrouter-key",
 			body: {
 				models: ["a:free", "b:free", "c:free"],
-				max_tokens: 300,
+				max_tokens: 1024,
+				reasoning: { effort: "low", exclude: true },
 				temperature: 0.2,
 				messages: MESSAGES,
 			},
@@ -113,6 +118,31 @@ describe("askModel", () => {
 						.failure,
 			),
 		).toEqual(["empty", "empty", "network"]);
+	});
+
+	it.each([
+		["openai/gpt-oss-120b", "low"],
+		["openai/gpt-oss-20b", "low"],
+		["qwen/qwen3.8-27b", "none"],
+		["llama-3.3-70b-versatile", undefined],
+	])("sends Groq the reasoning effort of %s", async (model, effort) => {
+		vi.stubEnv("ASSISTANT_GROQ_MODELS", model);
+		fetchMock.mockResolvedValueOnce(answer("Hello"));
+
+		await askModel(MESSAGES);
+
+		expect(call(0).body.reasoning_effort).toBe(effort);
+	});
+
+	it("moves to the next model when the token limit cuts the answer", async () => {
+		fetchMock
+			.mockResolvedValueOnce(answer("A cut ans", "length"))
+			.mockResolvedValueOnce(answer("Whole answer"));
+
+		expect(await askModel(MESSAGES)).toBe("Whole answer");
+		expect(warn.mock.calls[0][0]).toMatchObject({
+			assistant: { model: "groq-1", failure: "length" },
+		});
 	});
 
 	it("skips a provider with no key", async () => {

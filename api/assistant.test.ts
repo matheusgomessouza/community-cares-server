@@ -68,7 +68,8 @@ const PLACE = {
 
 let app: Express;
 let token: string;
-let userCount: number;
+let userId: string;
+let userCounts: Record<string, number>;
 let appCount: number;
 const fetchMock = vi.fn();
 
@@ -90,13 +91,14 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	fetchMock.mockReset();
 	hoisted.logged.length = 0;
-	userCount = 0;
+	userId = "user-secret-id";
+	userCounts = {};
 	appCount = 0;
 	const tx = {
 		$executeRaw: vi.fn(async () => 1),
 		assistantUsage: fakeTable(
-			() => userCount,
-			(count) => (userCount = count),
+			() => userCounts[userId] ?? 0,
+			(count) => (userCounts[userId] = count),
 		),
 		assistantDailyTotal: fakeTable(
 			() => appCount,
@@ -106,7 +108,7 @@ beforeEach(() => {
 	hoisted.transaction.mockImplementation(
 		async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
 	);
-	hoisted.userFindUnique.mockResolvedValue({ id: "user-secret-id" });
+	hoisted.userFindUnique.mockImplementation(async () => ({ id: userId }));
 	hoisted.locationsFindMany.mockResolvedValue([
 		{ ...PLACE, id: 987654, coords: { latitude: 12.345 } },
 	]);
@@ -196,23 +198,23 @@ describe("POST /assistant/messages", () => {
 		["user", 5, 10],
 		["app", 0, 45],
 	])("answers 429 at the %s limit", async (_name, user, total) => {
-		userCount = user;
+		userCounts[userId] = user;
 		appCount = total;
 
 		const res = await ask();
 
 		expect(res.status).toBe(429);
 		expect(res.body).toEqual({ reason: "limit" });
-		expect([userCount, appCount]).toEqual([user, total]);
+		expect([userCounts[userId], appCount]).toEqual([user, total]);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("counts the last question below both limits", async () => {
-		userCount = 4;
+		userCounts[userId] = 4;
 		appCount = 44;
 
 		expect((await ask()).status).toBe(200);
-		expect([userCount, appCount]).toEqual([5, 45]);
+		expect([userCounts[userId], appCount]).toEqual([5, 45]);
 	});
 
 	it("gives the counts back when every model fails", async () => {
@@ -225,14 +227,14 @@ describe("POST /assistant/messages", () => {
 		expect(res.status).toBe(503);
 		expect(res.body).toEqual({ reason: "unavailable" });
 		expect(hoisted.transaction).toHaveBeenCalledTimes(2);
-		expect([userCount, appCount]).toEqual([0, 0]);
+		expect([userCounts[userId], appCount]).toEqual([0, 0]);
 	});
 
 	it("gives the counts back when the places cannot be read", async () => {
 		hoisted.locationsFindMany.mockRejectedValue(new Error("db down"));
 
 		expect((await ask()).status).toBe(503);
-		expect([userCount, appCount]).toEqual([0, 0]);
+		expect([userCounts[userId], appCount]).toEqual([0, 0]);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
@@ -278,7 +280,8 @@ describe("POST /assistant/messages", () => {
 			const sent = fetchMock.mock.calls[0][1].body as string;
 			const { messages, ...rest } = JSON.parse(sent);
 			expect(Object.keys(rest).sort()).toEqual([
-				"max_tokens",
+				"include_reasoning",
+				"max_completion_tokens",
 				"model",
 				"temperature",
 			]);
@@ -335,23 +338,30 @@ describe("POST /assistant/messages", () => {
 		}
 	});
 
-	it("limits the app to 15 questions a minute and does not count clients with no session", async () => {
+	it("limits the app to 15 counted questions a minute and gives the 16th back", async () => {
 		// The limiters skip requests in the test env.
 		vi.stubEnv("NODE_ENV", "development");
-		hoisted.transaction.mockResolvedValue(DAY);
 
 		for (let n = 0; n < 16; n++) {
 			const res = await ask(undefined, "203.0.113.50", null);
 			expect(res.status).toBe(401);
 		}
-		for (let n = 0; n < 15; n++) {
-			expect((await ask(undefined, `203.0.113.${100 + n}`)).status).toBe(
-				200,
-			);
+		userCounts[userId] = 5;
+		for (let n = 0; n < 20; n++) {
+			expect((await ask(undefined, "203.0.113.51")).status).toBe(429);
 		}
-		const blocked = await ask(undefined, "203.0.113.200");
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		for (let n = 0; n < 15; n++) {
+			userId = `other-${n % 5}`;
+			expect((await ask(undefined, "203.0.113.52")).status).toBe(200);
+		}
+		userId = "late";
+		const blocked = await ask(undefined, "203.0.113.53");
 		expect(blocked.status).toBe(429);
 		expect(blocked.body).toEqual({ reason: "limit" });
+		expect([userCounts.late, appCount]).toEqual([0, 15]);
+		expect(fetchMock).toHaveBeenCalledTimes(15);
 	});
 
 	it("limits 1 address to 30 requests a minute", async () => {

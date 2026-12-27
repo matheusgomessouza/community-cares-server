@@ -24,14 +24,16 @@ const addressLimiter = createRateLimiter({
 });
 
 // OpenRouter refuses more than 20 free calls a minute for the whole app. The
-// limit runs after the session check, so a client with no session cannot
-// block the chat for everyone.
+// limit runs after the daily count, so a client with no session or with no
+// questions left cannot block the chat for everyone.
 const appLimiter = createRateLimiter({
 	windowMs: 60 * 1000,
 	limit: ASSISTANT_MINUTE_LIMIT,
 	skip: skipInTests,
 	keyGenerator: () => "assistant",
-	message: LIMIT_BODY,
+	handler: asyncHandler(async (_req: Request, res: Response) => {
+		await assistantController.refuseMinute(res);
+	}),
 });
 
 /**
@@ -79,6 +81,9 @@ router.post(
 		await meController.requireUser(req, res, next);
 	}),
 	assistantController.validateBody,
+	asyncHandler(async (req: Request, res: Response, next) => {
+		await assistantController.claim(req, res, next);
+	}),
 	appLimiter,
 	asyncHandler(async (req: Request, res: Response) => {
 		await assistantController.answer(req, res);

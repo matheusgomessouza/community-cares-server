@@ -98,6 +98,13 @@ export class AssistantUsageRepository {
 		}, LOCKED_TRANSACTION);
 	}
 
+	async deleteOldDays() {
+		await prisma.$transaction(async (tx) => {
+			await lockSubject(tx, QUOTA_LOCK);
+			await deleteOldDays(tx, utcDay());
+		}, LOCKED_TRANSACTION);
+	}
+
 	async listForUser(userId: string) {
 		return await prisma.assistantUsage.findMany({
 			where: { userId },

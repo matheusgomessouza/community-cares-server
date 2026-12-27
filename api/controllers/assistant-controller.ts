@@ -51,16 +51,12 @@ export class AssistantController {
 		next();
 	}
 
-	async answer(_req: Request, res: Response) {
-		const { id: userId } = res.locals.user as User;
-		const subject = res.locals.subject as string;
-		const usage = new AssistantUsageRepository();
-
+	async claim(_req: Request, res: Response, next: NextFunction) {
 		let day: Date | null;
 		try {
-			day = await usage.claim(
-				userId,
-				subject,
+			day = await new AssistantUsageRepository().claim(
+				(res.locals.user as User).id,
+				res.locals.subject as string,
 				envs.ASSISTANT_APP_DAILY_LIMIT,
 			);
 		} catch (error) {
@@ -75,7 +71,31 @@ export class AssistantController {
 			return res.status(503).json(UNAVAILABLE_BODY);
 		}
 		if (!day) return res.status(429).json(LIMIT_BODY);
+		res.locals.day = day;
+		next();
+	}
 
+	async refuseMinute(res: Response) {
+		await this.refund(res);
+		return res.status(429).json(LIMIT_BODY);
+	}
+
+	private async refund(res: Response) {
+		try {
+			await new AssistantUsageRepository().refund(
+				(res.locals.user as User).id,
+				res.locals.subject as string,
+				res.locals.day as Date,
+			);
+		} catch (error) {
+			logger.error(
+				{ db: dbErrorSummary(error) },
+				"Assistant usage refund failed",
+			);
+		}
+	}
+
+	async answer(_req: Request, res: Response) {
 		let text: string | null = null;
 		try {
 			const places = await new LocationsRepository().listForAssistant();
@@ -94,14 +114,7 @@ export class AssistantController {
 		}
 		if (text) return res.status(200).json({ text });
 
-		try {
-			await usage.refund(userId, subject, day);
-		} catch (error) {
-			logger.error(
-				{ db: dbErrorSummary(error) },
-				"Assistant usage refund failed",
-			);
-		}
+		await this.refund(res);
 		return res.status(503).json(UNAVAILABLE_BODY);
 	}
 }

@@ -2342,6 +2342,44 @@ describe("client address behind Cloudflare and Render", () => {
 			process.env.NODE_ENV = previous;
 		}
 	});
+
+	it("keys a Cloudflare Worker on its own address, not on the value it puts on the left", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (forged: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", header(forged, "2a06:98c0:3600::103"))
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+			}
+			expect((await refresh("198.51.100.99")).status).toBe(429);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+
+	it("keys a request without Cloudflare on the address that the Render edge saw", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (forged: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", `${forged}, 2606:4700:10::6816:2, 203.0.113.41, 10.199.167.116`)
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+			}
+			expect((await refresh("198.51.100.99")).status).toBe(429);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
 });
 
 describe("admin sign-in rate limit", () => {

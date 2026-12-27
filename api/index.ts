@@ -14,7 +14,7 @@ import adminPasswordResetRouter from "api/routes/admin-password-reset.js";
 import locationsRouter from "api/routes/locations.js";
 import pendingLocationsRouter from "api/routes/pending-locations.js";
 import authRouter from "api/routes/auth.js";
-import { TRUSTED_PROXIES } from "api/lib/trusted-proxies.js";
+import { trustRenderAndCloudflare } from "api/lib/trusted-proxies.js";
 import uploadsRouter from "api/routes/uploads.js";
 import meRouter from "api/routes/me.js";
 import nicknamesRouter from "api/routes/nicknames.js";
@@ -196,7 +196,7 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  */
 export const app = express();
 
-app.set("trust proxy", TRUSTED_PROXIES);
+app.set("trust proxy", trustRenderAndCloudflare);
 const port = 8088;
 
 const mailTransport = createNodemailerTransport();

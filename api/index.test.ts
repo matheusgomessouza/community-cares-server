@@ -2314,6 +2314,36 @@ describe("session refresh rate limit", () => {
 	});
 });
 
+describe("client address behind Cloudflare and Render", () => {
+	// The header shape of the Render log of 2026-12-27: client value, client
+	// address from Cloudflare, Cloudflare address, Render proxy address.
+	const header = (forged: string, client: string) =>
+		`${forged},${client}, 172.71.234.25, 10.199.167.116`;
+
+	it("keys the limit on the address from Cloudflare, not on the Render proxy or a forged value", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (xff: string) =>
+				request(app).post("/auth/refresh").set("X-Forwarded-For", xff).send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				const forged = `198.51.100.${attempt}`;
+				expect((await refresh(header(forged, "203.0.113.31"))).status).toBe(401);
+			}
+			expect((await refresh(header("198.51.100.99", "203.0.113.31"))).status).toBe(429);
+			// With "trust proxy 1" this client got the key 10.199.167.116 of the
+			// 1st client and the answer 429.
+			expect((await refresh(header("198.51.100.1", "203.0.113.32"))).status).toBe(401);
+			expect(
+				(await refresh("203.0.113.33, 2606:4700:10::6816:1, 10.199.167.116")).status,
+			).toBe(401);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+});
+
 describe("admin sign-in rate limit", () => {
 	it("blocks the 11th failed sign-in of 1 client and not the other clients", async () => {
 		const previous = process.env.NODE_ENV;

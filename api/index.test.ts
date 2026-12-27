@@ -1957,6 +1957,18 @@ describe("database failures", () => {
 			expect(res.status).toBe(404);
 		});
 
+		it("answers 409 when the new value makes a copy of another location", async () => {
+			hoisted.locationsUpdate.mockRejectedValueOnce(prismaError("P2002"));
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ field: { id: 1, type: "name", info: "Other place" } });
+			expect(res.status).toBe(409);
+			expect(res.body).toEqual({
+				message: "Error: Another location already has these values.",
+			});
+		});
+
 		it("answers 500 when the database is down", async () => {
 			hoisted.locationsUpdate.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)
@@ -2273,6 +2285,101 @@ describe("DELETE /pending-locations/:id with an id that is not plain digits", ()
 			expect(hoisted.pendingDelete).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe("session refresh rate limit", () => {
+	it("blocks the 31st refresh of 1 address in 1 minute and not the other addresses", async () => {
+		const previous = process.env.NODE_ENV;
+		// The limiter skips requests in the test env.
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (ip: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", ip)
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh("203.0.113.21")).status).toBe(401);
+			}
+			const blocked = await refresh("203.0.113.21");
+			expect(blocked.status).toBe(429);
+			expect(blocked.body).toEqual({
+				message: "Too many requests. Try again later.",
+			});
+			expect((await refresh("203.0.113.22")).status).toBe(401);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+});
+
+describe("client address behind Cloudflare and Render", () => {
+	// The header shape of the Render log of 2026-12-27: client value, client
+	// address from Cloudflare, Cloudflare address, Render proxy address.
+	const header = (forged: string, client: string) =>
+		`${forged},${client}, 172.71.234.25, 10.199.167.116`;
+
+	it("keys the limit on the address from Cloudflare, not on the Render proxy or a forged value", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (xff: string) =>
+				request(app).post("/auth/refresh").set("X-Forwarded-For", xff).send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				const forged = `198.51.100.${attempt}`;
+				expect((await refresh(header(forged, "203.0.113.31"))).status).toBe(401);
+			}
+			expect((await refresh(header("198.51.100.99", "203.0.113.31"))).status).toBe(429);
+			// With "trust proxy 1" this client got the key 10.199.167.116 of the
+			// 1st client and the answer 429.
+			expect((await refresh(header("198.51.100.1", "203.0.113.32"))).status).toBe(401);
+			expect(
+				(await refresh("203.0.113.33, 2606:4700:10::6816:1, 10.199.167.116")).status,
+			).toBe(401);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+
+	it("keys a Cloudflare Worker on its own address, not on the value it puts on the left", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (forged: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", header(forged, "2a06:98c0:3600::103"))
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+			}
+			expect((await refresh("198.51.100.99")).status).toBe(429);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
+
+	it("keys a request without Cloudflare on the address that the Render edge saw", async () => {
+		const previous = process.env.NODE_ENV;
+		process.env.NODE_ENV = "development";
+		try {
+			const refresh = (forged: string) =>
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", `${forged}, 2606:4700:10::6816:2, 203.0.113.41, 10.199.167.116`)
+					.send({});
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+			}
+			expect((await refresh("198.51.100.99")).status).toBe(429);
+		} finally {
+			process.env.NODE_ENV = previous;
+		}
+	});
 });
 
 describe("admin sign-in rate limit", () => {

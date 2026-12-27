@@ -154,10 +154,17 @@ export class LocationsController {
 				payload: response.payload,
 			});
 		} catch (error) {
-			if (prismaErrorCode(error) === "P2025") {
+			const code = prismaErrorCode(error);
+			if (code === "P2025") {
 				return res
 					.status(404)
 					.json({ message: "Error: The location does not exist." });
+			}
+			// A new name, address or coords can make a copy of another place.
+			if (code === "P2002") {
+				return res.status(409).json({
+					message: "Error: Another location already has these values.",
+				});
 			}
 			logger.error(
 				{ db: dbErrorSummary(error) },

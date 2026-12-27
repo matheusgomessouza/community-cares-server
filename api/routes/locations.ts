@@ -57,7 +57,7 @@ router.get(
  *       404:
  *         description: The pending location of this id does not exist
  *       409:
- *         description: The unique key of the location refused it. The migrations put id in that key, so a database built by prisma migrate deploy does not refuse a copy.
+ *         description: A location with the same name, address and coords exists
  *       500:
  *         description: The database failed. The location is not published, and the pending location stays.
  */
@@ -93,6 +93,8 @@ router.post(
  *         description: The access token has no admin role
  *       404:
  *         description: The location does not exist
+ *       409:
+ *         description: Another location has the same name, address and coords
  *       500:
  *         description: The database failed
  */

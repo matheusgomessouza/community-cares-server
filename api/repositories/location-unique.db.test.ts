@@ -45,9 +45,22 @@ describe.skipIf(!url)("unique place in Locations and PendingLocations", () => {
 					.create({ data: swapped })
 					.catch((e: unknown) => e);
 				expect(prismaErrorCode(again)).toBe("P2002");
-				await expect(
-					model.create({ data: { ...data, address: "Rua A, 2" } }),
-				).resolves.toBeTruthy();
+				const other = (await model.create({
+					data: { ...data, address: "Rua A, 2" },
+				})) as { id: number };
+				// PATCH /locations edits 1 field; an edit that makes a copy of
+				// another place must fail too.
+				const edit = await (
+					prisma[table] as unknown as {
+						update(args: {
+							where: { id: number };
+							data: { address: string };
+						}): Promise<unknown>;
+					}
+				)
+					.update({ where: { id: other.id }, data: { address: data.address } })
+					.catch((e: unknown) => e);
+				expect(prismaErrorCode(edit)).toBe("P2002");
 			} finally {
 				await prisma.$disconnect();
 			}

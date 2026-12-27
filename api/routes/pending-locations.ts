@@ -64,7 +64,7 @@ router.get(
  *       401:
  *         description: Unauthorized or token expired
  *       409:
- *         description: The unique key of the pending location refused it. The migrations put id in that key, so a database built by prisma migrate deploy does not refuse a copy.
+ *         description: A pending location with the same name, address and coords exists
  *       500:
  *         description: The database failed. The location is not stored.
  */

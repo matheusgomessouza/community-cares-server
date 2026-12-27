@@ -1957,6 +1957,18 @@ describe("database failures", () => {
 			expect(res.status).toBe(404);
 		});
 
+		it("answers 409 when the new value makes a copy of another location", async () => {
+			hoisted.locationsUpdate.mockRejectedValueOnce(prismaError("P2002"));
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ field: { id: 1, type: "name", info: "Other place" } });
+			expect(res.status).toBe(409);
+			expect(res.body).toEqual({
+				message: "Error: Another location already has these values.",
+			});
+		});
+
 		it("answers 500 when the database is down", async () => {
 			hoisted.locationsUpdate.mockRejectedValueOnce(databaseDown());
 			const res = await request(app)

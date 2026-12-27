@@ -19,11 +19,30 @@ const SECRET_NAMES = [
 
 /**
  * Secrets that only a feature turned on by a plain Render variable needs.
- * The boot reads one only when its trigger is set, because GCP can answer 403
+ * The boot reads one only when its feature is on, because GCP can answer 403
  * instead of 404 for a secret that does not exist, and that would stop a boot
  * that never needed the secret.
  */
-const FEATURE_SECRETS = [{ name: "SMTP_PASS", trigger: "SMTP_USER" }] as const;
+const FEATURE_SECRETS = [
+	{ name: "SMTP_PASS", isOn: () => Boolean(process.env.SMTP_USER) },
+	{
+		name: "GROQ_API_KEY",
+		isOn: () => assistantUses("ASSISTANT_GROQ_MODELS"),
+	},
+	{
+		name: "OPENROUTER_API_KEY",
+		isOn: () => assistantUses("ASSISTANT_OPENROUTER_MODELS"),
+	},
+] as const;
+
+// The string "false" is truthy, so the switch needs the exact value. The
+// models variable tells which providers the owner created a secret for.
+function assistantUses(modelsVariable: string): boolean {
+	return (
+		process.env.ASSISTANT_ENABLED === "true" &&
+		Boolean(process.env[modelsVariable]?.trim())
+	);
+}
 
 function buildAuth(): GoogleAuth {
 	const inline = process.env.GCP_SA_KEY;
@@ -126,9 +145,7 @@ export async function loadSecrets(): Promise<void> {
 
 	const names: string[] = [
 		...SECRET_NAMES,
-		...FEATURE_SECRETS.filter(({ trigger }) => process.env[trigger]).map(
-			({ name }) => name,
-		),
+		...FEATURE_SECRETS.filter(({ isOn }) => isOn()).map(({ name }) => name),
 	];
 
 	const entries = await Promise.all(

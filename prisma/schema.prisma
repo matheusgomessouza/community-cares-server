@@ -96,6 +96,7 @@ model User {
   achievements        AchievementUnlock[]
   usageDays           UsageDay[]
   openedPlaces        OpenedPlace[]
+  assistantUsage      AssistantUsage[]
 
   @@unique([provider, providerUserId])
 }
@@ -145,6 +146,26 @@ model OpenedPlace {
 
   @@id([userId, locationId])
   @@index([locationId])
+}
+
+// ADR-001: the questions that a user sent to the assistant on 1 UTC day. The
+// table keeps no question text, and each write deletes the older days.
+model AssistantUsage {
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day    DateTime @db.Date
+  count  Int
+
+  @@id([userId, day])
+  @@index([day])
+}
+
+// The questions of all users on 1 UTC day. It is not a sum of AssistantUsage,
+// because DELETE /me removes the rows of a user and OpenRouter still counts
+// those calls.
+model AssistantDailyTotal {
+  day   DateTime @id @db.Date
+  count Int
 }
 
 // Only the SHA-256 of the token is stored: a read of this table gives no

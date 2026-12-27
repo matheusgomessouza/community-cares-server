@@ -24,6 +24,7 @@ const hoisted = vi.hoisted(() => {
 		listForUser: vi.fn(),
 		exportForUser: vi.fn(),
 		consentsForUser: vi.fn(),
+		assistantUsageFindMany: vi.fn(),
 	};
 	const tx = {
 		$executeRaw: mocks.executeRaw,
@@ -69,6 +70,7 @@ vi.mock("@prisma/client", () => ({
 			deleteMany: hoisted.refreshDeleteMany,
 			findMany: hoisted.refreshFindMany,
 		};
+		assistantUsage = { findMany: hoisted.assistantUsageFindMany };
 		$transaction = hoisted.transaction;
 	},
 }));
@@ -175,6 +177,9 @@ beforeEach(() => {
 		usageDays: 2,
 	});
 	hoisted.recordEvent.mockResolvedValue({ counted: true, unlocked: [] });
+	hoisted.assistantUsageFindMany.mockResolvedValue([
+		{ day: new Date("2026-12-20T00:00:00.000Z"), count: 3 },
+	]);
 	hoisted.consentsForUser.mockResolvedValue([
 		{
 			optIn: true,
@@ -236,6 +241,7 @@ describe("GET /me", () => {
 			],
 			usageDays: ["2026-12-20"],
 			openedPlaces: [{ locationId: 7, openedOn: "2026-12-20" }],
+			assistantUsage: [{ day: "2026-12-20", count: 3 }],
 			pendingSuggestions: 2,
 		});
 		expect(hoisted.exportForUser).toHaveBeenCalledWith(

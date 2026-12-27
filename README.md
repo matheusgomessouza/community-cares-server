@@ -78,6 +78,17 @@ Transporte de e-mail / Mail transport:
 
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+**🤖 Assistente / Assistant**
+
+- `POST /assistant/messages` with `{ question, locale }` answers a question about Community Cares. The server tries the Groq models first, then OpenRouter.
+- `ASSISTANT_ENABLED`: only the exact value `true` turns the route on. Any other value gives 503.
+- `ASSISTANT_GROQ_MODELS`: Groq model ids, separated by commas.
+- `ASSISTANT_OPENROUTER_MODELS`: OpenRouter model ids, separated by commas. The server uses the first 3. When the assistant is on, the server refuses to start with an id that does not end in `:free`.
+- `ASSISTANT_APP_DAILY_LIMIT`: questions per UTC day for all users. Default is 45.
+- In production, `bootstrap.ts` reads `GROQ_API_KEY` and `OPENROUTER_API_KEY` from the GCP secrets `ccs-GROQ_API_KEY` and `ccs-OPENROUTER_API_KEY`. It reads each one only when `ASSISTANT_ENABLED` is `true` and the models variable of that provider is set. Create the secret before you set the variables, or `npm run migrate` and the boot stop.
+
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
 **🐳 Execução com Docker / Run with Docker**
 
 - Certifique-se de ter Docker e Docker Compose instalados / Ensure Docker and Docker Compose are installed

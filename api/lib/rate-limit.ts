@@ -9,6 +9,7 @@ export function createRateLimiter(options: {
 	skip?: () => boolean;
 	skipSuccessfulRequests?: boolean;
 	keyGenerator?: (req: Request, res: Response) => string;
+	message?: Record<string, string>;
 }) {
 	return rateLimit({
 		windowMs: options.windowMs,
@@ -18,6 +19,8 @@ export function createRateLimiter(options: {
 		skip: options.skip,
 		skipSuccessfulRequests: options.skipSuccessfulRequests,
 		...(options.keyGenerator ? { keyGenerator: options.keyGenerator } : {}),
-		message: { message: "Too many requests. Try again later." },
+		message: options.message ?? {
+			message: "Too many requests. Try again later.",
+		},
 	});
 }

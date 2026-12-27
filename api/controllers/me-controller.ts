@@ -21,6 +21,7 @@ import { dbErrorSummary } from "api/lib/db-error.js";
 import { UsersRepository } from "api/repositories/users-repository.js";
 import { RefreshTokensRepository } from "api/repositories/refresh-tokens-repository.js";
 import { RankingRepository } from "api/repositories/ranking-repository.js";
+import { AssistantUsageRepository } from "api/repositories/assistant-usage-repository.js";
 
 export class MeController {
 	// ADR-002: this answer is the access and portability copy of everything
@@ -34,15 +35,18 @@ export class MeController {
 		let sessions;
 		let achievements;
 		let consents;
+		let assistantUsage;
 		try {
-			[sessions, achievements, consents] = await Promise.all([
-				new RefreshTokensRepository().listForSubject(check.subject),
-				new AchievementsRepository().exportForUser(
-					user.id,
-					check.subject,
-				),
-				new RankingRepository().consentsForUser(user.id),
-			]);
+			[sessions, achievements, consents, assistantUsage] =
+				await Promise.all([
+					new RefreshTokensRepository().listForSubject(check.subject),
+					new AchievementsRepository().exportForUser(
+						user.id,
+						check.subject,
+					),
+					new RankingRepository().consentsForUser(user.id),
+					new AssistantUsageRepository().listForUser(user.id),
+				]);
 		} catch (error) {
 			logger.error({ db: dbErrorSummary(error) }, "GET /me failed");
 			return res.status(500).json({
@@ -91,6 +95,10 @@ export class MeController {
 			openedPlaces: achievements.openedPlaces.map((row) => ({
 				locationId: row.locationId,
 				openedOn: isoDate(row.openedOn),
+			})),
+			assistantUsage: assistantUsage.map((row) => ({
+				day: isoDate(row.day),
+				count: row.count,
 			})),
 			// The author link of the suggestions that wait for an admin.
 			pendingSuggestions: achievements.pendingSuggestions,

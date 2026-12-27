@@ -29,6 +29,15 @@ export class LocationsRepository {
 		return await prisma.locations.findMany();
 	}
 
+	// The select keeps ids, coords and image URLs out of the prompt that goes
+	// to the model provider.
+	async listForAssistant() {
+		return await prisma.locations.findMany({
+			select: { name: true, type: true, address: true, contact: true },
+			orderBy: { id: "asc" },
+		});
+	}
+
 	async createLocation(data: LocationData) {
 		return await prisma.locations.create({ data });
 	}

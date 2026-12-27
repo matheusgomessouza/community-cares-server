@@ -201,4 +201,44 @@ describe("loadSecrets", () => {
 			"HTTP 404 for ccs-SMTP_PASS",
 		);
 	});
+
+	it.each([
+		["unset", undefined, "g", "o", []],
+		["false", "false", "g", "o", []],
+		["true", "true", "g", "o", ["GROQ_API_KEY", "OPENROUTER_API_KEY"]],
+		["true, Groq models only", "true", "g", " ", ["GROQ_API_KEY"]],
+		[
+			"true, OpenRouter models only",
+			"true",
+			undefined,
+			"o",
+			["OPENROUTER_API_KEY"],
+		],
+	])(
+		"reads the assistant keys when ASSISTANT_ENABLED is %s",
+		async (_name, enabled, groq, openrouter, expected) => {
+			delete process.env.SMTP_USER;
+			for (const [name, value] of [
+				["ASSISTANT_ENABLED", enabled],
+				["ASSISTANT_GROQ_MODELS", groq],
+				["ASSISTANT_OPENROUTER_MODELS", openrouter],
+				["GROQ_API_KEY", undefined],
+				["OPENROUTER_API_KEY", undefined],
+			] as const) {
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+			}
+			const fetchMock = vi.fn(async () => secretResponse("value"));
+			vi.stubGlobal("fetch", fetchMock);
+
+			await loadSecrets();
+
+			expect(fetchMock).toHaveBeenCalledTimes(8 + expected.length);
+			expect(
+				["GROQ_API_KEY", "OPENROUTER_API_KEY"].filter(
+					(name) => process.env[name] === "value",
+				),
+			).toEqual(expected);
+		},
+	);
 });

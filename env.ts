@@ -42,6 +42,9 @@ const baseSchema = z.object({
 	SMTP_USER: z.string().trim().min(1).optional(),
 	SMTP_PASS: z.string().min(1).optional(),
 	SMTP_FROM: z.string().min(1).optional(),
+	ASSISTANT_ENABLED: z.string().optional(),
+	ASSISTANT_OPENROUTER_MODELS: z.string().optional(),
+	ASSISTANT_APP_DAILY_LIMIT: z.coerce.number().int().min(1).default(45),
 });
 
 const envSchema =
@@ -58,4 +61,19 @@ const envSchema =
 				GITHUB_CLIENT_SECRET_WEB_DEV: z.string(),
 			});
 
-export const envs = envSchema.parse(process.env);
+// OpenRouter bills a model id without ":free", so the boot stops on one.
+export const envs = envSchema
+	.refine(
+		(values) =>
+			values.ASSISTANT_ENABLED !== "true" ||
+			(values.ASSISTANT_OPENROUTER_MODELS ?? "")
+				.split(",")
+				.map((model) => model.trim())
+				.every((model) => !model || model.endsWith(":free")),
+		{
+			path: ["ASSISTANT_OPENROUTER_MODELS"],
+			message:
+				'Every id in ASSISTANT_OPENROUTER_MODELS must end in ":free"',
+		},
+	)
+	.parse(process.env);

@@ -17,8 +17,11 @@ import authRouter from "api/routes/auth.js";
 import uploadsRouter from "api/routes/uploads.js";
 import meRouter from "api/routes/me.js";
 import nicknamesRouter from "api/routes/nicknames.js";
+import assistantRouter from "api/routes/assistant.js";
 import { corsOptions } from "api/lib/allowed-origins.js";
 import { setMailTransport } from "api/lib/mailer.js";
+import { warnAboutUnusedModels } from "api/services/assistant/ask-model.js";
+import { deleteOldAssistantUsage } from "api/services/assistant/delete-old-usage.js";
 import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
 
 /**
@@ -224,6 +227,7 @@ app.use("/pending-locations", pendingLocationsRouter);
 app.use("/uploads", uploadsRouter);
 app.use("/me", meRouter);
 app.use("/nicknames", nicknamesRouter);
+app.use("/assistant", assistantRouter);
 
 /**
  * @swagger
@@ -271,4 +275,7 @@ if (process.env.NODE_ENV !== "test") {
 	app.listen(port, "0.0.0.0", () => {
 		logger.info({ port }, `Server is running on port ${port}`);
 	});
+	warnAboutUnusedModels();
+	// Not awaited: a slow or closed database must not delay the port.
+	void deleteOldAssistantUsage();
 }

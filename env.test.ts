@@ -67,4 +67,30 @@ describe("envs", () => {
 			loadEnv({ ...BASE, NODE_ENV: "development", SMTP_USER: "   " }),
 		).rejects.toThrow("SMTP_USER");
 	});
+
+	it("gives 45 questions a day to the app by default", async () => {
+		vi.stubEnv("ASSISTANT_APP_DAILY_LIMIT", undefined as unknown as string);
+		const local = { ...BASE, NODE_ENV: "development" };
+
+		expect((await loadEnv(local)).ASSISTANT_APP_DAILY_LIMIT).toBe(45);
+		expect(
+			(await loadEnv({ ...local, ASSISTANT_APP_DAILY_LIMIT: "230" }))
+				.ASSISTANT_APP_DAILY_LIMIT,
+		).toBe(230);
+	});
+
+	it("refuses a paid OpenRouter model only when the assistant is on", async () => {
+		const values = {
+			...BASE,
+			NODE_ENV: "development",
+			ASSISTANT_OPENROUTER_MODELS: "a/free:free, b/paid",
+		};
+
+		await expect(
+			loadEnv({ ...values, ASSISTANT_ENABLED: "true" }),
+		).rejects.toThrow("ASSISTANT_OPENROUTER_MODELS");
+		await expect(
+			loadEnv({ ...values, ASSISTANT_ENABLED: "false" }),
+		).resolves.toBeDefined();
+	});
 });

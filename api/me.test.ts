@@ -157,7 +157,30 @@ beforeEach(() => {
 		openedPlaces: [
 			{ locationId: 7, openedOn: new Date("2026-12-20T00:00:00.000Z") },
 		],
-		pendingSuggestions: 2,
+		pendingSuggestions: [
+			{
+				id: 31,
+				name: "Casa de Apoio",
+				type: "shelter",
+				address: "Rua A, 10",
+				contact: "+55 11 5555-0000",
+				coords: { latitude: -23.5, longitude: -46.6 },
+				image_url:
+					"https://bucket.example.com/locations/0b5e2c1a-1111-4222-8333-944455556666.jpg",
+				createdAt: new Date("2026-12-22T13:00:00.000Z"),
+				authorSubject: "github:12345",
+			},
+			{
+				id: 32,
+				name: "Cozinha Solidária",
+				type: "food",
+				address: "Rua B, 20",
+				contact: "",
+				coords: { latitude: -23.6, longitude: -46.7 },
+				image_url: null,
+				createdAt: null,
+			},
+		],
 	});
 	hoisted.listForUser.mockResolvedValue({
 		unlocks: [
@@ -242,7 +265,29 @@ describe("GET /me", () => {
 			usageDays: ["2026-12-20"],
 			openedPlaces: [{ locationId: 7, openedOn: "2026-12-20" }],
 			assistantUsage: [{ day: "2026-12-20", count: 3 }],
-			pendingSuggestions: 2,
+			pendingSuggestions: [
+				{
+					id: 31,
+					name: "Casa de Apoio",
+					type: "shelter",
+					address: "Rua A, 10",
+					contact: "+55 11 5555-0000",
+					coords: { latitude: -23.5, longitude: -46.6 },
+					imageUrl:
+						"https://bucket.example.com/locations/0b5e2c1a-1111-4222-8333-944455556666.jpg",
+					createdAt: "2026-12-22T13:00:00.000Z",
+				},
+				{
+					id: 32,
+					name: "Cozinha Solidária",
+					type: "food",
+					address: "Rua B, 20",
+					contact: "",
+					coords: { latitude: -23.6, longitude: -46.7 },
+					imageUrl: null,
+					createdAt: null,
+				},
+			],
 		});
 		expect(hoisted.exportForUser).toHaveBeenCalledWith(
 			"user-1",

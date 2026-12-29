@@ -362,6 +362,34 @@ describe.skipIf(!url)("AchievementsRepository on Postgres", () => {
 		expect(stored.authorSubject).toBe(subject);
 	});
 
+	it("exports the content of the author's pending suggestions only", async () => {
+		const db = await load();
+		const { user, subject } = await account(db);
+		const other = await account(db);
+		const first = await suggestion(db, subject);
+		const second = await suggestion(db, subject);
+		await suggestion(db, other.subject);
+		await suggestion(db);
+
+		const { pendingSuggestions } = await db.achievements.exportForUser(
+			user.id,
+			subject,
+		);
+
+		expect(pendingSuggestions).toEqual(
+			[first, second].map((row) => ({
+				id: row.id,
+				name: row.name,
+				type: "shelter",
+				address: "1 St",
+				contact: "555",
+				coords,
+				image_url: null,
+				createdAt: row.createdAt,
+			})),
+		);
+	});
+
 	it("DELETE /me removes every achievement row and clears the author", async () => {
 		const db = await load();
 		const { user, subject } = await account(db);

@@ -100,8 +100,23 @@ export class MeController {
 				day: isoDate(row.day),
 				count: row.count,
 			})),
-			// The author link of the suggestions that wait for an admin.
-			pendingSuggestions: achievements.pendingSuggestions,
+			// The suggestions that this account sent and that wait for an
+			// admin. The LGPD right of access (art. 18, II and art. 19) covers
+			// their content, not only their count.
+			pendingSuggestions: achievements.pendingSuggestions.map(
+				(suggestion) => ({
+					id: suggestion.id,
+					name: suggestion.name,
+					type: suggestion.type,
+					address: suggestion.address,
+					contact: suggestion.contact,
+					coords: suggestion.coords,
+					imageUrl: suggestion.image_url,
+					createdAt: suggestion.createdAt
+						? suggestion.createdAt.toISOString()
+						: null,
+				}),
+			),
 		});
 	}
 

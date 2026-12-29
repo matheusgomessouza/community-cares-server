@@ -216,8 +216,19 @@ export class AchievementsRepository {
 					select: { locationId: true, openedOn: true },
 					orderBy: { openedOn: "asc" },
 				}),
-				prisma.pendingLocations.count({
+				prisma.pendingLocations.findMany({
 					where: { authorSubject: subject },
+					select: {
+						id: true,
+						name: true,
+						type: true,
+						address: true,
+						contact: true,
+						coords: true,
+						image_url: true,
+						createdAt: true,
+					},
+					orderBy: [{ createdAt: "asc" }, { id: "asc" }],
 				}),
 			]);
 		return { unlocks, usageDays, openedPlaces, pendingSuggestions };

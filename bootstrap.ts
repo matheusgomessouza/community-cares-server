@@ -33,6 +33,10 @@ const FEATURE_SECRETS = [
 		name: "OPENROUTER_API_KEY",
 		isOn: () => assistantUses("ASSISTANT_OPENROUTER_MODELS"),
 	},
+	{
+		name: "GOOGLE_ROUTES_API_KEY",
+		isOn: () => process.env.ROUTES_ENABLED === "true",
+	},
 ] as const;
 
 // The string "false" is truthy, so the switch needs the exact value. The

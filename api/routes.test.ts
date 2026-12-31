@@ -185,13 +185,49 @@ describe("POST /routes", () => {
 		);
 	});
 
+	it("reads the coordinates that production stores as text", async () => {
+		hoisted.locationsFindUnique.mockResolvedValue({
+			coords: {
+				latitude: " -26.800969255521974",
+				longitude: "-49.110235759955806",
+			},
+		});
+
+		const res = await route();
+
+		expect(res.status).toBe(200);
+		const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+		expect(sent.destination.location.latLng).toEqual({
+			latitude: -26.800969255521974,
+			longitude: -49.110235759955806,
+		});
+	});
+
 	it.each([
 		["does not exist", null],
 		["has no longitude", { coords: { latitude: -26.9 } }],
+		["has an empty text", { coords: { latitude: "", longitude: "-49" } }],
 		[
-			"has coordinates as text",
-			{ coords: { latitude: "-26.9", longitude: "-49" } },
+			"has a blank text",
+			{ coords: { latitude: "-26.9", longitude: "  " } },
 		],
+		[
+			"has a partial number",
+			{ coords: { latitude: "-26.9abc", longitude: "-49" } },
+		],
+		[
+			"has a text that is not a number",
+			{ coords: { latitude: "abc", longitude: "-49" } },
+		],
+		[
+			"has a latitude out of range",
+			{ coords: { latitude: "-95", longitude: "-49" } },
+		],
+		[
+			"has a longitude out of range",
+			{ coords: { latitude: -26.9, longitude: 181 } },
+		],
+		["has a boolean", { coords: { latitude: true, longitude: "-49" } }],
 	])("answers 404 no_location when the place %s", async (_name, row) => {
 		hoisted.locationsFindUnique.mockResolvedValue(row);
 

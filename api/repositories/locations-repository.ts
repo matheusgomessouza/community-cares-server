@@ -17,6 +17,20 @@ type LocationData = {
 	image_url?: string;
 };
 
+type LatLng = { latitude: number; longitude: number };
+
+export function isLatLng(value: unknown): value is LatLng {
+	const { latitude, longitude } = (value ?? {}) as Partial<LatLng>;
+	return (
+		typeof latitude === "number" &&
+		typeof longitude === "number" &&
+		Number.isFinite(latitude) &&
+		Number.isFinite(longitude) &&
+		Math.abs(latitude) <= 90 &&
+		Math.abs(longitude) <= 180
+	);
+}
+
 export class PendingLocationNotFoundError extends Error {
 	constructor() {
 		super("The pending location does not exist.");
@@ -36,6 +50,17 @@ export class LocationsRepository {
 			select: { name: true, type: true, address: true, contact: true },
 			orderBy: { id: "asc" },
 		});
+	}
+
+	// coords is a Json column, so the reader checks the shape before a route
+	// sends it to Google.
+	async findCoords(id: number): Promise<LatLng | null> {
+		const row = await prisma.locations.findUnique({
+			where: { id },
+			select: { coords: true },
+		});
+		const coords = row?.coords as Partial<LatLng> | null | undefined;
+		return isLatLng(coords) ? coords : null;
 	}
 
 	async createLocation(data: LocationData) {

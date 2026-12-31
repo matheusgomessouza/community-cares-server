@@ -186,6 +186,51 @@ describe("loadSecrets", () => {
 		expect(process.env.SMTP_PASS).toBe("smtp-key");
 	});
 
+	it.each([
+		["unset", undefined, false],
+		["false", "false", false],
+		["TRUE", "TRUE", false],
+		["true", "true", true],
+	])(
+		"reads ccs-GOOGLE_ROUTES_API_KEY only when ROUTES_ENABLED is exactly true (%s)",
+		async (_name, enabled, reads) => {
+			delete process.env.SMTP_USER;
+			delete process.env.ASSISTANT_ENABLED;
+			delete process.env.GOOGLE_ROUTES_API_KEY;
+			if (enabled === undefined) delete process.env.ROUTES_ENABLED;
+			else process.env.ROUTES_ENABLED = enabled;
+			const fetchMock = vi.fn(async (url: string) =>
+				url.includes("ccs-GOOGLE_ROUTES_API_KEY")
+					? secretResponse("routes-key")
+					: secretResponse("value"),
+			);
+			vi.stubGlobal("fetch", fetchMock);
+
+			await loadSecrets();
+
+			expect(fetchMock).toHaveBeenCalledTimes(reads ? 9 : 8);
+			expect(process.env.GOOGLE_ROUTES_API_KEY).toBe(
+				reads ? "routes-key" : undefined,
+			);
+		},
+	);
+
+	it("stops the boot when ROUTES_ENABLED is true and ccs-GOOGLE_ROUTES_API_KEY is refused", async () => {
+		process.env.ROUTES_ENABLED = "true";
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (url: string) =>
+				url.includes("ccs-GOOGLE_ROUTES_API_KEY")
+					? { ok: false, status: 403 }
+					: secretResponse("value"),
+			),
+		);
+
+		await expect(loadSecrets()).rejects.toThrow(
+			"HTTP 403 for ccs-GOOGLE_ROUTES_API_KEY",
+		);
+	});
+
 	it("stops the boot when SMTP_USER is set and ccs-SMTP_PASS cannot be read", async () => {
 		process.env.SMTP_USER = "resend";
 		vi.stubGlobal(

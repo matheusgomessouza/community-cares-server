@@ -89,6 +89,17 @@ Transporte de e-mail / Mail transport:
 
 -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
+**🧭 Rotas / Routes**
+
+- `POST /routes` with `{ origin: { latitude, longitude }, locationId, mode, locale }` returns 1 route from the person to a published place. `mode` is `walk`, `drive` or `transit`.
+- The server asks the Google Routes API (`computeRoutes`) with no live traffic, so each call bills as Compute Routes Essentials. The field mask asks only for the duration, the distance, the encoded polyline and, for transit, the steps.
+- The server keeps no route and logs no coordinates.
+- Limits: 30 requests a minute for 1 address, 30 routes an hour for 1 user (in memory), and a GCP quota of 300 `computeRoutes` calls a day in the project `utopian-hearth-318917`. A call waits at most 8 s for Google.
+- `ROUTES_ENABLED`: only the exact value `true` turns the route on. Any other value gives 503.
+- In production, `bootstrap.ts` reads `GOOGLE_ROUTES_API_KEY` from the GCP secret `ccs-GOOGLE_ROUTES_API_KEY` when `ROUTES_ENABLED` is `true`. The key accepts only `routes.googleapis.com`. Create the secret and grant `ccs-render` access before you set the variable, or `npm run migrate` and the boot stop.
+
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
 **🐳 Execução com Docker / Run with Docker**
 
 - Certifique-se de ter Docker e Docker Compose instalados / Ensure Docker and Docker Compose are installed

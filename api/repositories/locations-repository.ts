@@ -31,6 +31,15 @@ export function isLatLng(value: unknown): value is LatLng {
 	);
 }
 
+// The places in production store their coordinates as text ("-26.90"), and
+// a row with numbers also counts. Number() refuses a partial number such as
+// "12abc", and the empty text does not become 0.
+function toCoordinate(value: unknown): number {
+	if (typeof value === "number") return value;
+	if (typeof value === "string" && value.trim() !== "") return Number(value);
+	return Number.NaN;
+}
+
 export class PendingLocationNotFoundError extends Error {
 	constructor() {
 		super("The pending location does not exist.");
@@ -59,8 +68,15 @@ export class LocationsRepository {
 			where: { id },
 			select: { coords: true },
 		});
-		const coords = row?.coords as Partial<LatLng> | null | undefined;
-		return isLatLng(coords) ? coords : null;
+		const coords = row?.coords as
+			| Record<string, unknown>
+			| null
+			| undefined;
+		const point = {
+			latitude: toCoordinate(coords?.latitude),
+			longitude: toCoordinate(coords?.longitude),
+		};
+		return isLatLng(point) ? point : null;
 	}
 
 	async createLocation(data: LocationData) {

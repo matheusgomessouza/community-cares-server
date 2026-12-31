@@ -67,6 +67,43 @@ type GooglePeopleResponse = {
 	resourceName?: string;
 };
 
+type ProviderReply = {
+	status: number;
+	statusText: string;
+	headers?: { get(name: string): string | null };
+};
+
+// A provider answer can hold the name and the e-mail of the person who signs
+// in, also when it is an error or does not parse. The log keeps the status,
+// the size and the error message of GitHub ({ message }) or Google
+// ({ error: { message } }), never the answer. A JSON.parse error is left out
+// too, because its message quotes the start of the text. The log line must
+// not throw: the /user/emails failure only skips the e-mail.
+function providerReply(res: ProviderReply, text: string, json?: unknown) {
+	return {
+		status: res.status,
+		statusText: res.statusText,
+		contentType: res.headers?.get("content-type") ?? undefined,
+		length: text.length,
+		message: providerMessage(json),
+	};
+}
+
+function providerMessage(json: unknown): string | undefined {
+	if (!json || typeof json !== "object") return undefined;
+	const { message, error } = json as {
+		message?: unknown;
+		error?: { message?: unknown } | null;
+	};
+	const text =
+		typeof message === "string"
+			? message
+			: typeof error?.message === "string"
+				? error.message
+				: undefined;
+	return text?.slice(0, 200);
+}
+
 export class UsersController {
 	async fetchGithubProfile(providerAccessToken: string) {
 		if (!providerAccessToken) {
@@ -88,14 +125,9 @@ export class UsersController {
 		let userJson: GitHubUserResponse | null = null;
 		try {
 			userJson = JSON.parse(userText) as GitHubUserResponse;
-		} catch (err) {
+		} catch {
 			logger.error(
-				{
-					err,
-					status: userRes.status,
-					statusText: userRes.statusText,
-					body: userText,
-				},
+				providerReply(userRes, userText),
 				"Failed to parse GitHub /user response as JSON",
 			);
 			throw new Error("Failed to parse GitHub user profile");
@@ -103,11 +135,7 @@ export class UsersController {
 
 		if (!userRes.ok) {
 			logger.error(
-				{
-					status: userRes.status,
-					statusText: userRes.statusText,
-					body: userJson,
-				},
+				providerReply(userRes, userText, userJson),
 				"GitHub /user returned non-OK",
 			);
 			throw new Error("Failed to fetch GitHub user profile");
@@ -124,33 +152,20 @@ export class UsersController {
 			);
 
 			const emailsText = await emailsRes.text();
-			let emailsJson: GitHubEmailResponse[] | null = null;
+			let emailsJson: unknown = null;
 			try {
-				emailsJson = JSON.parse(emailsText) as GitHubEmailResponse[];
-			} catch (err) {
-				logger.warn(
-					{
-						err,
-						status: emailsRes.status,
-						statusText: emailsRes.statusText,
-						body: emailsText,
-					},
-					"Failed to parse GitHub /user/emails response",
-				);
+				emailsJson = JSON.parse(emailsText);
+			} catch {
 				emailsJson = null;
 			}
 
 			if (emailsRes.ok && Array.isArray(emailsJson)) {
-				const primary =
-					emailsJson.find((e) => e.primary) || emailsJson[0];
+				const list = emailsJson as GitHubEmailResponse[];
+				const primary = list.find((e) => e.primary) || list[0];
 				email = primary?.email ?? undefined;
 			} else {
 				logger.warn(
-					{
-						status: emailsRes.status,
-						statusText: emailsRes.statusText,
-						body: emailsJson,
-					},
+					providerReply(emailsRes, emailsText, emailsJson),
 					"Could not fetch GitHub emails or no emails available",
 				);
 			}
@@ -336,14 +351,9 @@ export class UsersController {
 			let json: GooglePeopleResponse | null = null;
 			try {
 				json = JSON.parse(text) as GooglePeopleResponse;
-			} catch (err) {
+			} catch {
 				logger.error(
-					{
-						err,
-						status: res.status,
-						statusText: res.statusText,
-						body: text,
-					},
+					providerReply(res, text),
 					"Failed to parse Google People API response",
 				);
 				throw new Error("Failed to parse Google profile");
@@ -351,11 +361,7 @@ export class UsersController {
 
 			if (!res.ok) {
 				logger.error(
-					{
-						status: res.status,
-						statusText: res.statusText,
-						body: json,
-					},
+					providerReply(res, text, json),
 					"Google People API returned non-OK",
 				);
 				throw new Error("Failed to fetch Google profile");
@@ -383,7 +389,10 @@ export class UsersController {
 					email: payload.email,
 				};
 			} catch (err) {
-				logger.error({ err }, "Failed to decode Google id_token");
+				logger.error(
+					{ errorName: err instanceof Error ? err.name : typeof err },
+					"Failed to decode Google id_token",
+				);
 				throw new Error("Failed to decode Google id_token");
 			}
 		}

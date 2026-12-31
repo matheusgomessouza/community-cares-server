@@ -3,6 +3,7 @@ import { exchangeCodeGoogle } from "api/lib/google.js";
 import { Request, Response } from "express";
 import { logger } from "api/lib/logger.js";
 import { dbErrorSummary } from "api/lib/db-error.js";
+import { providerCode, providerReply } from "api/lib/provider-log.js";
 import {
 	createAccessToken,
 	createRefreshToken,
@@ -88,14 +89,9 @@ export class UsersController {
 		let userJson: GitHubUserResponse | null = null;
 		try {
 			userJson = JSON.parse(userText) as GitHubUserResponse;
-		} catch (err) {
+		} catch {
 			logger.error(
-				{
-					err,
-					status: userRes.status,
-					statusText: userRes.statusText,
-					body: userText,
-				},
+				providerReply(userRes, userText),
 				"Failed to parse GitHub /user response as JSON",
 			);
 			throw new Error("Failed to parse GitHub user profile");
@@ -103,11 +99,7 @@ export class UsersController {
 
 		if (!userRes.ok) {
 			logger.error(
-				{
-					status: userRes.status,
-					statusText: userRes.statusText,
-					body: userJson,
-				},
+				providerReply(userRes, userText, userJson),
 				"GitHub /user returned non-OK",
 			);
 			throw new Error("Failed to fetch GitHub user profile");
@@ -124,33 +116,20 @@ export class UsersController {
 			);
 
 			const emailsText = await emailsRes.text();
-			let emailsJson: GitHubEmailResponse[] | null = null;
+			let emailsJson: unknown = null;
 			try {
-				emailsJson = JSON.parse(emailsText) as GitHubEmailResponse[];
-			} catch (err) {
-				logger.warn(
-					{
-						err,
-						status: emailsRes.status,
-						statusText: emailsRes.statusText,
-						body: emailsText,
-					},
-					"Failed to parse GitHub /user/emails response",
-				);
+				emailsJson = JSON.parse(emailsText);
+			} catch {
 				emailsJson = null;
 			}
 
 			if (emailsRes.ok && Array.isArray(emailsJson)) {
-				const primary =
-					emailsJson.find((e) => e.primary) || emailsJson[0];
+				const list = emailsJson as GitHubEmailResponse[];
+				const primary = list.find((e) => e.primary) || list[0];
 				email = primary?.email ?? undefined;
 			} else {
 				logger.warn(
-					{
-						status: emailsRes.status,
-						statusText: emailsRes.statusText,
-						body: emailsJson,
-					},
+					providerReply(emailsRes, emailsText, emailsJson),
 					"Could not fetch GitHub emails or no emails available",
 				);
 			}
@@ -232,7 +211,7 @@ export class UsersController {
 			const providerAccessToken = response.access_token;
 			if (!providerAccessToken) {
 				logger.error(
-					{ response },
+					{ code: providerCode(response) },
 					"No access_token returned by exchangeCodeGithub",
 				);
 				return res.status(500).json({
@@ -336,14 +315,9 @@ export class UsersController {
 			let json: GooglePeopleResponse | null = null;
 			try {
 				json = JSON.parse(text) as GooglePeopleResponse;
-			} catch (err) {
+			} catch {
 				logger.error(
-					{
-						err,
-						status: res.status,
-						statusText: res.statusText,
-						body: text,
-					},
+					providerReply(res, text),
 					"Failed to parse Google People API response",
 				);
 				throw new Error("Failed to parse Google profile");
@@ -351,11 +325,7 @@ export class UsersController {
 
 			if (!res.ok) {
 				logger.error(
-					{
-						status: res.status,
-						statusText: res.statusText,
-						body: json,
-					},
+					providerReply(res, text, json),
 					"Google People API returned non-OK",
 				);
 				throw new Error("Failed to fetch Google profile");
@@ -383,7 +353,10 @@ export class UsersController {
 					email: payload.email,
 				};
 			} catch (err) {
-				logger.error({ err }, "Failed to decode Google id_token");
+				logger.error(
+					{ errorName: err instanceof Error ? err.name : typeof err },
+					"Failed to decode Google id_token",
+				);
 				throw new Error("Failed to decode Google id_token");
 			}
 		}

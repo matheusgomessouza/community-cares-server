@@ -3,6 +3,7 @@ import { exchangeCodeGoogle } from "api/lib/google.js";
 import { Request, Response } from "express";
 import { logger } from "api/lib/logger.js";
 import { dbErrorSummary } from "api/lib/db-error.js";
+import { providerCode, providerReply } from "api/lib/provider-log.js";
 import {
 	createAccessToken,
 	createRefreshToken,
@@ -66,43 +67,6 @@ type GooglePeopleResponse = {
 	emailAddresses?: { value?: string }[];
 	resourceName?: string;
 };
-
-type ProviderReply = {
-	status: number;
-	statusText: string;
-	headers?: { get(name: string): string | null };
-};
-
-// A provider answer can hold the name and the e-mail of the person who signs
-// in, also when it is an error or does not parse. The log keeps the status,
-// the size and the error message of GitHub ({ message }) or Google
-// ({ error: { message } }), never the answer. A JSON.parse error is left out
-// too, because its message quotes the start of the text. The log line must
-// not throw: the /user/emails failure only skips the e-mail.
-function providerReply(res: ProviderReply, text: string, json?: unknown) {
-	return {
-		status: res.status,
-		statusText: res.statusText,
-		contentType: res.headers?.get("content-type") ?? undefined,
-		length: text.length,
-		message: providerMessage(json),
-	};
-}
-
-function providerMessage(json: unknown): string | undefined {
-	if (!json || typeof json !== "object") return undefined;
-	const { message, error } = json as {
-		message?: unknown;
-		error?: { message?: unknown } | null;
-	};
-	const text =
-		typeof message === "string"
-			? message
-			: typeof error?.message === "string"
-				? error.message
-				: undefined;
-	return text?.slice(0, 200);
-}
 
 export class UsersController {
 	async fetchGithubProfile(providerAccessToken: string) {
@@ -247,7 +211,7 @@ export class UsersController {
 			const providerAccessToken = response.access_token;
 			if (!providerAccessToken) {
 				logger.error(
-					{ response },
+					{ code: providerCode(response) },
 					"No access_token returned by exchangeCodeGithub",
 				);
 				return res.status(500).json({

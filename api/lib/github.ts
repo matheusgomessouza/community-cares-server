@@ -1,6 +1,7 @@
 import fetch from "node-fetch";
 import { envs } from "env.js";
 import { logger } from "api/lib/logger.js";
+import { providerReply } from "api/lib/provider-log.js";
 
 type EnvsWithOptionalProps = typeof envs & {
 	GITHUB_CLIENT_ID_WEB_PRD?: string;
@@ -75,19 +76,31 @@ export async function exchangeCodeGithub(
 			options,
 		);
 
-		const responseBody = await response.json().catch((e) => {
-			logger.error({ err: e }, "Failed to parse response as JSON");
-			return null;
-		});
+		const text = await response.text();
+		let responseBody: unknown = null;
+		try {
+			responseBody = JSON.parse(text);
+		} catch {
+			logger.error(
+				providerReply(response, text),
+				"Failed to parse response as JSON",
+			);
+		}
 
 		if (response.status === 200) {
 			return responseBody;
 		} else {
 			// GitHub answers 404 when it does not know the client id. Without
 			// the prefix below, a wrong app and a wrong secret look the same
-			// in the log.
+			// in the log. The error message goes to the log twice, so it
+			// carries no part of the answer.
+			const clientId = describeClientId(client_id);
+			logger.error(
+				{ ...providerReply(response, text, responseBody), clientId },
+				"GitHub OAuth token request failed",
+			);
 			throw new Error(
-				`GitHub OAuth error: ${response.status} ${response.statusText} - ${JSON.stringify(responseBody)} (client_id ${describeClientId(client_id)})`,
+				`GitHub OAuth error: ${response.status} ${response.statusText} (client_id ${clientId})`,
 			);
 		}
 	} catch (error) {

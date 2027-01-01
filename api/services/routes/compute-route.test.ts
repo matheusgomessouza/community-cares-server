@@ -15,6 +15,9 @@ vi.mock("api/lib/logger.js", async () => {
 import {
 	computeRoute,
 	fieldMask,
+	MAX_LEGS,
+	MAX_ROUTES,
+	MAX_STEPS,
 	ROUTES_TIMEOUT_MS,
 } from "api/services/routes/compute-route.js";
 
@@ -288,6 +291,59 @@ describe("computeRoute", () => {
 			ok: false,
 			failure: "unavailable",
 		});
+	});
+
+	const step = {
+		travelMode: "WALK",
+		staticDuration: "1s",
+		distanceMeters: 1,
+	};
+	const withLegs = (legs: unknown[]) => ({
+		routes: [{ ...SIMPLE.routes[0], legs }],
+	});
+
+	it.each([
+		[
+			`${MAX_ROUTES + 1} routes`,
+			{ routes: Array(MAX_ROUTES + 1).fill(SIMPLE.routes[0]) },
+		],
+		[
+			`${MAX_LEGS + 1} legs`,
+			withLegs(Array(MAX_LEGS + 1).fill({ steps: [] })),
+		],
+		[
+			`${MAX_STEPS + 1} steps in a leg`,
+			withLegs([{ steps: Array(MAX_STEPS + 1).fill(step) }]),
+		],
+	])("answers unavailable for an answer with %s", async (_name, body) => {
+		fetchMock.mockResolvedValue(answer(body));
+
+		expect(
+			await computeRoute("k", ORIGIN, DESTINATION, "transit", "en"),
+		).toEqual({ ok: false, failure: "unavailable" });
+	});
+
+	it(`accepts ${MAX_ROUTES} routes, ${MAX_LEGS} legs and ${MAX_STEPS} steps`, async () => {
+		const route = {
+			...SIMPLE.routes[0],
+			legs: [
+				{ steps: Array(MAX_STEPS).fill(step) },
+				...Array(MAX_LEGS - 1).fill({ steps: [] }),
+			],
+		};
+		fetchMock.mockResolvedValue(
+			answer({ routes: Array(MAX_ROUTES).fill(route) }),
+		);
+
+		const result = await computeRoute(
+			"k",
+			ORIGIN,
+			DESTINATION,
+			"transit",
+			"en",
+		);
+
+		expect(result.ok).toBe(true);
 	});
 
 	it("answers unavailable on a network error", async () => {

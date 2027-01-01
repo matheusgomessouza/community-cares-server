@@ -92,6 +92,13 @@ const stepSchema = z.object({
 		.optional(),
 });
 
+// The request asks for no alternative and no intermediate point, so Google
+// sends 1 route with 1 leg. A long drive has a few hundred steps. The limits
+// stop an answer of another shape before the server copies it.
+export const MAX_ROUTES = 5;
+export const MAX_LEGS = 5;
+export const MAX_STEPS = 1000;
+
 const responseSchema = z.object({
 	routes: z
 		.array(
@@ -102,10 +109,19 @@ const responseSchema = z.object({
 					encodedPolyline: z.string().min(1).max(100_000),
 				}),
 				legs: z
-					.array(z.object({ steps: z.array(stepSchema).default([]) }))
+					.array(
+						z.object({
+							steps: z
+								.array(stepSchema)
+								.max(MAX_STEPS)
+								.default([]),
+						}),
+					)
+					.max(MAX_LEGS)
 					.default([]),
 			}),
 		)
+		.max(MAX_ROUTES)
 		.default([]),
 });
 

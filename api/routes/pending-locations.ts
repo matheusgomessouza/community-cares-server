@@ -1,12 +1,21 @@
 import express, { Request, Response } from "express";
 import { asyncHandler } from "api/lib/async-handler.js";
 import { noStore } from "api/lib/no-store.js";
+import { createRateLimiter, skipInTests } from "api/lib/rate-limit.js";
 import { PendingLocationsController } from "../controllers/pending-locations-controller.js";
 
 const router = express.Router();
 // The queue holds the contact, the address and the photo that a person sent.
 router.use(noStore);
 const pendingLocationsController = new PendingLocationsController();
+
+// A suggestion adds a row to the review queue. The limit runs before the
+// token check, which calls GitHub or Google.
+const suggestionLimiter = createRateLimiter({
+	windowMs: 60 * 60 * 1000,
+	limit: 20,
+	skip: skipInTests,
+});
 
 /**
  * @swagger
@@ -63,13 +72,18 @@ router.get(
  *         $ref: '#/components/responses/MessageResponse'
  *       401:
  *         description: Unauthorized or token expired
+ *       400:
+ *         description: The body has a missing field, an unknown type, a text that is too long or coords out of range
  *       409:
- *         description: A pending location with the same name, address and coords exists
+ *         description: A published or pending location has the same name, address and coords
+ *       429:
+ *         description: The address sent more than 20 suggestions in 1 hour, or the author has 50 suggestions that wait for review
  *       500:
  *         description: The database failed. The location is not stored.
  */
 router.post(
 	"/",
+	suggestionLimiter,
 	asyncHandler(async (req: Request, res: Response) => {
 		await pendingLocationsController.createPendingLocation(req, res);
 	}),

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { z } from "zod";
 import { positiveId } from "api/lib/positive-id.js";
 import { logger } from "api/lib/logger.js";
 import {
@@ -13,7 +14,32 @@ import { PendingLocationsRetrieveService } from "api/services/pending-locations/
 import { PendingLocationsDeleteService } from "api/services/pending-locations/delete.js";
 import { verifyAdminRequest } from "api/lib/admin-auth.js";
 import { dbErrorSummary, prismaErrorCode } from "api/lib/db-error.js";
-import { SessionEndedError } from "api/repositories/pending-locations-repository.js";
+import {
+	PublishedLocationError,
+	SessionEndedError,
+	SuggestionLimitError,
+} from "api/repositories/pending-locations-repository.js";
+
+// The same 4 types as the form of the site and the filters of the app.
+export const SUGGESTION_TYPES = [
+	"community-kitchen",
+	"solidarity-kitchen",
+	"shelter",
+	"hospital",
+] as const;
+
+// Before this schema, the body went to the database as the client sent it:
+// text of any size, and any JSON in coords.
+const suggestionSchema = z.object({
+	name: z.string().trim().min(1).max(200),
+	type: z.enum(SUGGESTION_TYPES),
+	address: z.string().trim().min(1).max(500),
+	contact: z.string().trim().max(60),
+	coords: z.object({
+		latitude: z.number().min(-90).max(90),
+		longitude: z.number().min(-180).max(180),
+	}),
+});
 
 export class PendingLocationsController {
 	async getAllPendingLocations(req: Request, res: Response) {
@@ -46,8 +72,7 @@ export class PendingLocationsController {
 	}
 
 	async createPendingLocation(req: Request, res: Response) {
-		const { name, type, address, contact, coords, provider, image_url } =
-			req.body;
+		const { provider, image_url } = req.body ?? {};
 
 		if (
 			image_url !== undefined &&
@@ -80,6 +105,14 @@ export class PendingLocationsController {
 			}
 		}
 
+		const parsed = suggestionSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return res.status(400).json({
+				message: `Error: send a name (up to 200 characters), a type (${SUGGESTION_TYPES.join(", ")}), an address (up to 500 characters), a contact (up to 60 characters) and coords with a latitude and a longitude.`,
+			});
+		}
+		const { name, type, address, contact, coords } = parsed.data;
+
 		// ADR-002: the approval awards the website author when the same
 		// GitHub user has a mobile account. Other sign-ins store no author.
 		const author =
@@ -107,6 +140,17 @@ export class PendingLocationsController {
 		} catch (error) {
 			if (error instanceof SessionEndedError) {
 				return res.status(401).json({ message: "Unauthorized" });
+			}
+			if (error instanceof PublishedLocationError) {
+				return res.status(409).json({
+					message: "Error: This location is already on the map.",
+				});
+			}
+			if (error instanceof SuggestionLimitError) {
+				return res.status(429).json({
+					message:
+						"Error: Too many of your suggestions wait for review. Send a new one after the review.",
+				});
 			}
 			if (prismaErrorCode(error) === "P2002") {
 				return res.status(409).json({

@@ -1749,17 +1749,22 @@ describe("database failures", () => {
 			.set("Authorization", "Bearer token___.e30.sig")
 			.send(pendingBody);
 		expect(res.status).toBe(200);
-		expect(res.body.payload).toEqual({ id: 12, name: "Place" });
+		expect(res.body).toEqual({
+			message: "Pending Location successfully created!",
+		});
 	});
 
-	it("POST /pending-locations answers 409 for a location already in the queue", async () => {
+	it("POST /pending-locations answers a copy of a queued location as a new one", async () => {
 		hoisted.validateGithubToken.mockResolvedValue(200);
 		hoisted.pendingCreate.mockRejectedValueOnce(prismaError("P2002"));
 		const res = await request(app)
 			.post("/pending-locations")
 			.set("Authorization", "Bearer token___.e30.sig")
 			.send(pendingBody);
-		expect(res.status).toBe(409);
+		expect(res.status).toBe(200);
+		expect(res.body).toEqual({
+			message: "Pending Location successfully created!",
+		});
 	});
 
 	describe("POST /locations with the id of a pending location", () => {
@@ -2497,6 +2502,10 @@ describe("POST /pending-locations body, duplicates and limits", () => {
 			{ ...valid, coords: { latitude: -26.9, longitude: -181 } },
 		],
 		["coords as a list", { ...valid, coords: [-26.9, -49] }],
+		[
+			"the point (0, 0)",
+			{ ...valid, coords: { latitude: 0, longitude: 0 } },
+		],
 	])("answers 400 and stores nothing for %s", async (_label, body) => {
 		const res = await suggest(body);
 
@@ -2559,6 +2568,35 @@ describe("POST /pending-locations body, duplicates and limits", () => {
 		expect(res.status).toBe(200);
 		expect(hoisted.pendingCreate).toHaveBeenCalledTimes(1);
 	});
+
+	it.each([
+		["on the equator", { latitude: 0, longitude: -49.07 }],
+		["on the prime meridian", { latitude: -26.9, longitude: 0 }],
+	])("stores a point %s", async (_label, coords) => {
+		const res = await suggest({ ...valid, coords });
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it.each([
+		["a token", (body: object) => suggest(body)],
+		["a session", (body: object) => suggestAsAuthor(body)],
+	])(
+		"gives the same answer to a new suggestion and to a queued copy, with %s",
+		async (_label, send) => {
+			const fresh = await send(valid);
+			hoisted.pendingCreate.mockRejectedValueOnce(prismaError("P2002"));
+			const copy = await send(valid);
+
+			expect(fresh.status).toBe(200);
+			expect(copy.status).toBe(200);
+			expect(copy.body).toEqual(fresh.body);
+			expect(fresh.body).toEqual({
+				message: "Pending Location successfully created!",
+			});
+		},
+	);
 
 	it("checks the published places inside the transaction of the author", async () => {
 		hoisted.locationsFindMany.mockResolvedValue([

@@ -1,4 +1,5 @@
 import { Request, Response } from "express";
+import { coordsSchema } from "api/lib/coords.js";
 import { positiveId } from "api/lib/positive-id.js";
 import { PendingLocationNotFoundError } from "api/repositories/locations-repository.js";
 import { LocationsRetrieveService } from "api/services/locations/retrieve.js";
@@ -17,6 +18,11 @@ const EDITABLE_FIELDS = new Set([
 	"coords",
 	"image_url",
 ]);
+
+const COORDS_REFUSED = {
+	message:
+		"Error: coords must have a latitude from -90 to 90 and a longitude from -180 to 180, and must not be the point (0, 0).",
+};
 
 export class LocationsController {
 	async getLocations(res: Response) {
@@ -70,6 +76,11 @@ export class LocationsController {
 				.json({ message: "Error: id must be a positive integer." });
 		}
 
+		// The approval writes the coords of the body, not the coords of the
+		// pending row, so the check runs on both paths.
+		const point = coordsSchema.safeParse(coords);
+		if (!point.success) return res.status(400).json(COORDS_REFUSED);
+
 		try {
 			const locationsCreateService = new LocationsCreateService();
 			const response = await locationsCreateService.createLocation(
@@ -78,7 +89,7 @@ export class LocationsController {
 				type,
 				address,
 				contact,
-				coords,
+				point.data,
 				isStoredImageUrl(image_url) ? image_url : undefined,
 			);
 			res.status(201).json({
@@ -145,9 +156,17 @@ export class LocationsController {
 			});
 		}
 
+		let update = field;
+		if (field.type === "coords") {
+			const point = coordsSchema.safeParse(field.info);
+			if (!point.success) return res.status(400).json(COORDS_REFUSED);
+			update = { ...field, info: point.data };
+		}
+
 		try {
 			const locationsUpdateService = new LocationsUpdateService();
-			const response = await locationsUpdateService.updateLocation(field);
+			const response =
+				await locationsUpdateService.updateLocation(update);
 
 			res.status(200).json({
 				message: response.message,
@@ -163,7 +182,8 @@ export class LocationsController {
 			// A new name, address or coords can make a copy of another place.
 			if (code === "P2002") {
 				return res.status(409).json({
-					message: "Error: Another location already has these values.",
+					message:
+						"Error: Another location already has these values.",
 				});
 			}
 			logger.error(

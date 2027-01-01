@@ -39,6 +39,19 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *       type: object
  *       additionalProperties: true
  *       description: Arbitrary JSON object with coordinate data.
+ *     CoordinatesInput:
+ *       type: object
+ *       required: [latitude, longitude]
+ *       description: A point on the map. The point (0, 0) is refused.
+ *       properties:
+ *         latitude:
+ *           type: number
+ *           minimum: -90
+ *           maximum: 90
+ *         longitude:
+ *           type: number
+ *           minimum: -180
+ *           maximum: 180
  *     Location:
  *       type: object
  *       properties:
@@ -139,7 +152,7 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *         contact:
  *           type: string
  *         coords:
- *           $ref: '#/components/schemas/Coordinates'
+ *           $ref: '#/components/schemas/CoordinatesInput'
  *         provider:
  *           type: string
  *           description: Token provider used for validation.
@@ -164,7 +177,7 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *         contact:
  *           type: string
  *         coords:
- *           $ref: '#/components/schemas/Coordinates'
+ *           $ref: '#/components/schemas/CoordinatesInput'
  *         image_url:
  *           type: string
  *           nullable: true
@@ -183,7 +196,7 @@ import { createNodemailerTransport } from "api/lib/nodemailer-transport.js";
  *               type: string
  *               description: Column name to update.
  *             info:
- *               description: New value for the column.
+ *               description: New value for the column. For coords, the value follows CoordinatesInput.
  *   responses:
  *     MessageResponse:
  *       description: A simple message response.

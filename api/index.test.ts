@@ -2503,6 +2503,7 @@ describe("POST /pending-locations body, duplicates and limits", () => {
 		expect(res.status).toBe(400);
 		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
 		expect(hoisted.locationsFindMany).not.toHaveBeenCalled();
+		expect(hoisted.validateGithubToken).not.toHaveBeenCalled();
 	});
 
 	it("accepts the longest texts and an empty contact", async () => {

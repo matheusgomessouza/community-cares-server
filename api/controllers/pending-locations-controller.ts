@@ -91,6 +91,16 @@ export class PendingLocationsController {
 			return res.status(401).json({ message: "Unauthorized" });
 		}
 
+		// The schema runs before the token check, so an invalid body costs no
+		// call to GitHub or Google.
+		const parsed = suggestionSchema.safeParse(req.body ?? {});
+		if (!parsed.success) {
+			return res.status(400).json({
+				message: `Error: send a name (up to 200 characters), a type (${SUGGESTION_TYPES.join(", ")}), an address (up to 500 characters), a contact (up to 60 characters) and coords with a latitude and a longitude.`,
+			});
+		}
+		const { name, type, address, contact, coords } = parsed.data;
+
 		if (access_token) {
 			const tokenValidity =
 				provider === "github"
@@ -104,14 +114,6 @@ export class PendingLocationsController {
 				});
 			}
 		}
-
-		const parsed = suggestionSchema.safeParse(req.body ?? {});
-		if (!parsed.success) {
-			return res.status(400).json({
-				message: `Error: send a name (up to 200 characters), a type (${SUGGESTION_TYPES.join(", ")}), an address (up to 500 characters), a contact (up to 60 characters) and coords with a latitude and a longitude.`,
-			});
-		}
-		const { name, type, address, contact, coords } = parsed.data;
 
 		// ADR-002: the approval awards the website author when the same
 		// GitHub user has a mobile account. Other sign-ins store no author.

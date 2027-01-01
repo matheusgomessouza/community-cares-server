@@ -2,6 +2,7 @@ import fetch from "node-fetch";
 import { OAuth2Client } from "google-auth-library";
 import { envs } from "env.js";
 import { logger } from "api/lib/logger.js";
+import { providerError } from "api/lib/provider-log.js";
 
 export async function validateGithubToken(token: string) {
 	// Determine which credentials to use based on environment
@@ -64,7 +65,7 @@ export async function validateGoogleToken(token: string) {
 		}
 	} catch (error) {
 		logger.error(
-			{ err: error },
+			providerError(error),
 			"Unable to perform token validation /validateGoogleToken",
 		);
 	}

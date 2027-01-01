@@ -44,6 +44,7 @@ export function providerReply(
 
 // A GaxiosError of google-auth-library carries the request and the answer of
 // Google as enumerable fields, and the pino error serializer copies them.
+// gaxios 6 sets no own name, so the class name tells the error apart.
 export function providerError(err: unknown) {
 	if (!(err instanceof Error)) return { errorName: typeof err };
 	const { response, status } = err as {
@@ -52,7 +53,7 @@ export function providerError(err: unknown) {
 	};
 	const httpStatus = response?.status ?? status;
 	return {
-		errorName: err.name,
+		errorName: err.name === "Error" ? err.constructor.name : err.name,
 		status: typeof httpStatus === "number" ? httpStatus : undefined,
 		code: providerCode(response?.data),
 	};

@@ -49,7 +49,7 @@ router.get(
  *       201:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: id is not a positive integer, or image_url does not come from POST /uploads
+ *         description: id is not a positive integer, image_url does not come from POST /uploads, or coords is not a point of CoordinatesInput
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:
@@ -86,7 +86,7 @@ router.post(
  *       200:
  *         $ref: '#/components/responses/MessageResponse'
  *       400:
- *         description: field.id is not a positive integer, field.type is not an editable column, or image_url does not come from POST /uploads
+ *         description: field.id is not a positive integer, field.type is not an editable column, image_url does not come from POST /uploads, or the new coords is not a point of CoordinatesInput
  *       401:
  *         description: Missing, expired or invalid access token
  *       403:

@@ -923,6 +923,15 @@ const newLocation = {
 	coords: { latitude: 1, longitude: 2 },
 };
 
+const invalidCoords: Array<[string, unknown]> = [
+	["no coords", undefined],
+	["coords as text", { latitude: "-26.9", longitude: "-49.07" }],
+	["a latitude above 90", { latitude: 91, longitude: -49 }],
+	["a longitude below -180", { latitude: -26.9, longitude: -181 }],
+	["coords as a list", [-26.9, -49.07]],
+	["the point (0, 0)", { latitude: 0, longitude: 0 }],
+];
+
 describe("POST /locations", () => {
 	it("returns 401 without a token", async () => {
 		const res = await request(app).post("/locations").send(newLocation);
@@ -968,6 +977,71 @@ describe("POST /locations", () => {
 				image_url:
 					"https://test-bucket.s3.sa-east-1.amazonaws.com/locations/0b6f2c1e-9d3a-4f5b-8c7d-1e2f3a4b5c6d.webp",
 			}),
+		});
+	});
+
+	it("returns 401 without a token, also for invalid coords", async () => {
+		const res = await request(app)
+			.post("/locations")
+			.send({ ...newLocation, coords: { latitude: 0, longitude: 0 } });
+		expect(res.status).toBe(401);
+	});
+
+	it.each(invalidCoords)(
+		"returns 400 for %s and publishes nothing",
+		async (_label, coords) => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ ...newLocation, coords });
+			expect(res.status).toBe(400);
+			expect(res.body.message).toMatch(/coords/);
+			expect(hoisted.locationsCreate).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(invalidCoords)(
+		"returns 400 for %s on approval and keeps the pending row",
+		async (_label, coords) => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+			const res = await request(app)
+				.post("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ ...newLocation, id: 10, coords });
+			expect(res.status).toBe(400);
+			expect(hoisted.txPendingDeleteMany).not.toHaveBeenCalled();
+			expect(hoisted.txLocationsCreate).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([
+		["on the equator", { latitude: 0, longitude: -49.07 }],
+		["on the prime meridian", { latitude: -26.9, longitude: 0 }],
+	])("publishes a point %s", async (_label, coords) => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.locationsCreate.mockResolvedValue({});
+		const res = await request(app)
+			.post("/locations")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send({ ...newLocation, coords });
+		expect(res.status).toBe(201);
+	});
+
+	it("stores only the latitude and the longitude", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.locationsCreate.mockResolvedValue({});
+		const res = await request(app)
+			.post("/locations")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send({
+				...newLocation,
+				coords: { latitude: -26.9, longitude: -49.07, zoom: 12 },
+			});
+		expect(res.status).toBe(201);
+		expect(hoisted.locationsCreate.mock.calls[0][0].data.coords).toEqual({
+			latitude: -26.9,
+			longitude: -49.07,
 		});
 	});
 });
@@ -1181,6 +1255,40 @@ describe("PATCH /locations", () => {
 		expect(hoisted.locationsUpdate).toHaveBeenCalledWith({
 			where: { id: 1 },
 			data: { name: "New" },
+		});
+	});
+
+	it.each(invalidCoords)(
+		"returns 400 when the new coords is %s",
+		async (_label, info) => {
+			hoisted.jwtVerify.mockResolvedValue(adminToken);
+			const res = await request(app)
+				.patch("/locations")
+				.set("Authorization", "Bearer admin-token_.e30.sig")
+				.send({ field: { id: 1, type: "coords", info } });
+			expect(res.status).toBe(400);
+			expect(res.body.message).toMatch(/coords/);
+			expect(hoisted.locationsUpdate).not.toHaveBeenCalled();
+		},
+	);
+
+	it("writes only the latitude and the longitude of new coords", async () => {
+		hoisted.jwtVerify.mockResolvedValue(adminToken);
+		hoisted.locationsUpdate.mockResolvedValue({});
+		const res = await request(app)
+			.patch("/locations")
+			.set("Authorization", "Bearer admin-token_.e30.sig")
+			.send({
+				field: {
+					id: 1,
+					type: "coords",
+					info: { latitude: -26.9, longitude: -49.07, zoom: 12 },
+				},
+			});
+		expect(res.status).toBe(200);
+		expect(hoisted.locationsUpdate).toHaveBeenCalledWith({
+			where: { id: 1 },
+			data: { coords: { latitude: -26.9, longitude: -49.07 } },
 		});
 	});
 });

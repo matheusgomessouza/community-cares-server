@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
+import { coordsSchema } from "api/lib/coords.js";
 import { positiveId } from "api/lib/positive-id.js";
 import { logger } from "api/lib/logger.js";
 import {
@@ -35,14 +36,7 @@ const suggestionSchema = z.object({
 	type: z.enum(SUGGESTION_TYPES),
 	address: z.string().trim().min(1).max(500),
 	contact: z.string().trim().max(60),
-	// The website sent (0, 0) when the user marked no point on the map
-	// (website #43). No place of the project is at that point.
-	coords: z
-		.object({
-			latitude: z.number().min(-90).max(90),
-			longitude: z.number().min(-180).max(180),
-		})
-		.refine((coords) => coords.latitude !== 0 || coords.longitude !== 0),
+	coords: coordsSchema,
 });
 
 // A copy of a suggestion that waits for review gets the same answer as a new

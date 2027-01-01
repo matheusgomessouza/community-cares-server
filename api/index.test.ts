@@ -36,7 +36,7 @@ const hoisted = vi.hoisted(() => ({
 		{
 			id: 1,
 			name: "Place A",
-			type: "park",
+			type: "shelter",
 			address: "123 St",
 			contact: "555-0001",
 			coords: { lat: 1, lng: 2 },
@@ -77,6 +77,7 @@ const hoisted = vi.hoisted(() => ({
 	txPendingDeleteMany: vi.fn(),
 	txPendingFindUnique: vi.fn(),
 	txRefreshFindUnique: vi.fn(),
+	txPendingCount: vi.fn(),
 	lockSubject: vi.fn(),
 	awardSuggestion: vi.fn(),
 	pendingCreate: vi.fn(),
@@ -174,11 +175,15 @@ vi.mock("@prisma/client", () => {
 			// transaction and not through the plain client.
 			$transaction = (fn: (tx: unknown) => unknown) =>
 				fn({
-					locations: { create: hoisted.txLocationsCreate },
+					locations: {
+						create: hoisted.txLocationsCreate,
+						findMany: hoisted.locationsFindMany,
+					},
 					pendingLocations: {
 						deleteMany: hoisted.txPendingDeleteMany,
 						findUnique: hoisted.txPendingFindUnique,
 						create: hoisted.pendingCreate,
+						count: hoisted.txPendingCount,
 					},
 					refreshToken: { findUnique: hoisted.txRefreshFindUnique },
 				});
@@ -330,6 +335,8 @@ beforeAll(async () => {
 beforeEach(() => {
 	vi.clearAllMocks();
 	hoisted.txPendingFindUnique.mockResolvedValue({ authorSubject: null });
+	hoisted.txPendingCount.mockResolvedValue(0);
+	hoisted.locationsFindMany.mockResolvedValue(hoisted.mockLocations);
 	hoisted.awardSuggestion.mockResolvedValue([]);
 	hoisted.txRefreshFindUnique.mockResolvedValue({
 		expiresAt: new Date(Date.now() + 60_000),
@@ -910,7 +917,7 @@ const adminToken = {
 };
 const newLocation = {
 	name: "Place",
-	type: "park",
+	type: "shelter",
 	address: "1 St",
 	contact: "555",
 	coords: { latitude: 1, longitude: 2 },
@@ -1472,7 +1479,7 @@ describe("POST /uploads", () => {
 describe("POST /pending-locations author link", () => {
 	const body = {
 		name: "Place",
-		type: "park",
+		type: "shelter",
 		address: "1 St",
 		contact: "555",
 		coords: { latitude: 1, longitude: 2 },
@@ -1573,7 +1580,7 @@ describe("POST /pending-locations", () => {
 			.set("Authorization", "Bearer token___.e30.sig")
 			.send({
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1586,7 +1593,7 @@ describe("POST /pending-locations", () => {
 		expect(hoisted.pendingCreate).toHaveBeenCalledWith({
 			data: {
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1604,7 +1611,7 @@ describe("POST /pending-locations", () => {
 			.set("Authorization", "Bearer token___.e30.sig")
 			.send({
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1628,7 +1635,7 @@ describe("POST /pending-locations", () => {
 			.set("Authorization", "Bearer token___.e30.sig")
 			.send({
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1639,7 +1646,7 @@ describe("POST /pending-locations", () => {
 		expect(hoisted.pendingCreate).toHaveBeenCalledWith({
 			data: {
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1659,7 +1666,7 @@ describe("POST /pending-locations", () => {
 			.set("Cookie", "refresh=session-token")
 			.send({
 				name: "Place",
-				type: "park",
+				type: "shelter",
 				address: "1 St",
 				contact: "555",
 				coords: { latitude: 1, longitude: 2 },
@@ -1684,7 +1691,7 @@ describe("POST /pending-locations", () => {
 describe("database failures", () => {
 	const pendingBody = {
 		name: "Place",
-		type: "park",
+		type: "shelter",
 		address: "1 St",
 		contact: "555",
 		coords: { latitude: 1, longitude: 2 },
@@ -2325,18 +2332,31 @@ describe("client address behind Cloudflare and Render", () => {
 		process.env.NODE_ENV = "development";
 		try {
 			const refresh = (xff: string) =>
-				request(app).post("/auth/refresh").set("X-Forwarded-For", xff).send({});
+				request(app)
+					.post("/auth/refresh")
+					.set("X-Forwarded-For", xff)
+					.send({});
 
 			for (let attempt = 0; attempt < 30; attempt++) {
 				const forged = `198.51.100.${attempt}`;
-				expect((await refresh(header(forged, "203.0.113.31"))).status).toBe(401);
+				expect(
+					(await refresh(header(forged, "203.0.113.31"))).status,
+				).toBe(401);
 			}
-			expect((await refresh(header("198.51.100.99", "203.0.113.31"))).status).toBe(429);
+			expect(
+				(await refresh(header("198.51.100.99", "203.0.113.31"))).status,
+			).toBe(429);
 			// With "trust proxy 1" this client got the key 10.199.167.116 of the
 			// 1st client and the answer 429.
-			expect((await refresh(header("198.51.100.1", "203.0.113.32"))).status).toBe(401);
 			expect(
-				(await refresh("203.0.113.33, 2606:4700:10::6816:1, 10.199.167.116")).status,
+				(await refresh(header("198.51.100.1", "203.0.113.32"))).status,
+			).toBe(401);
+			expect(
+				(
+					await refresh(
+						"203.0.113.33, 2606:4700:10::6816:1, 10.199.167.116",
+					)
+				).status,
 			).toBe(401);
 		} finally {
 			process.env.NODE_ENV = previous;
@@ -2350,11 +2370,16 @@ describe("client address behind Cloudflare and Render", () => {
 			const refresh = (forged: string) =>
 				request(app)
 					.post("/auth/refresh")
-					.set("X-Forwarded-For", header(forged, "2a06:98c0:3600::103"))
+					.set(
+						"X-Forwarded-For",
+						header(forged, "2a06:98c0:3600::103"),
+					)
 					.send({});
 
 			for (let attempt = 0; attempt < 30; attempt++) {
-				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(
+					401,
+				);
 			}
 			expect((await refresh("198.51.100.99")).status).toBe(429);
 		} finally {
@@ -2369,11 +2394,16 @@ describe("client address behind Cloudflare and Render", () => {
 			const refresh = (forged: string) =>
 				request(app)
 					.post("/auth/refresh")
-					.set("X-Forwarded-For", `${forged}, 2606:4700:10::6816:2, 203.0.113.41, 10.199.167.116`)
+					.set(
+						"X-Forwarded-For",
+						`${forged}, 2606:4700:10::6816:2, 203.0.113.41, 10.199.167.116`,
+					)
 					.send({});
 
 			for (let attempt = 0; attempt < 30; attempt++) {
-				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(401);
+				expect((await refresh(`198.51.100.${attempt}`)).status).toBe(
+					401,
+				);
 			}
 			expect((await refresh("198.51.100.99")).status).toBe(429);
 		} finally {
@@ -2408,6 +2438,180 @@ describe("admin sign-in rate limit", () => {
 			expect((await signIn("203.0.113.8")).status).toBe(401);
 		} finally {
 			process.env.NODE_ENV = previous;
+		}
+	});
+});
+
+describe("POST /pending-locations body, duplicates and limits", () => {
+	const valid = {
+		name: "Cozinha Solidária",
+		type: "solidarity-kitchen",
+		address: "Rua A, 10",
+		contact: "(47) 99999-0000",
+		coords: { latitude: -26.9, longitude: -49.07 },
+	};
+
+	function suggest(body: object, ip = "203.0.113.10") {
+		return request(app)
+			.post("/pending-locations")
+			.set("X-Forwarded-For", ip)
+			.set("Authorization", "Bearer token___.e30.sig")
+			.send({ ...body, provider: "github" });
+	}
+
+	function suggestAsAuthor(body: object) {
+		hoisted.verifyRefreshToken.mockResolvedValue({ sub: "github:1" });
+		return request(app)
+			.post("/pending-locations")
+			.set("Cookie", "refresh=session-token")
+			.send(body);
+	}
+
+	beforeEach(() => {
+		hoisted.validateGithubToken.mockResolvedValue(200);
+		hoisted.pendingCreate.mockResolvedValue({ id: 30 });
+	});
+
+	it.each([
+		["no name", { ...valid, name: undefined }],
+		["a blank name", { ...valid, name: "   " }],
+		["a name of 201 characters", { ...valid, name: "n".repeat(201) }],
+		["a name that is not text", { ...valid, name: 12 }],
+		["an unknown type", { ...valid, type: "park" }],
+		[
+			"an address of 501 characters",
+			{ ...valid, address: "a".repeat(501) },
+		],
+		["a contact of 61 characters", { ...valid, contact: "5".repeat(61) }],
+		["no coords", { ...valid, coords: undefined }],
+		[
+			"a latitude as text",
+			{ ...valid, coords: { latitude: "-26.9", longitude: -49 } },
+		],
+		[
+			"a latitude of 91",
+			{ ...valid, coords: { latitude: 91, longitude: -49 } },
+		],
+		[
+			"a longitude of -181",
+			{ ...valid, coords: { latitude: -26.9, longitude: -181 } },
+		],
+		["coords as a list", { ...valid, coords: [-26.9, -49] }],
+	])("answers 400 and stores nothing for %s", async (_label, body) => {
+		const res = await suggest(body);
+
+		expect(res.status).toBe(400);
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+		expect(hoisted.locationsFindMany).not.toHaveBeenCalled();
+		expect(hoisted.validateGithubToken).not.toHaveBeenCalled();
+	});
+
+	it("accepts the longest texts and an empty contact", async () => {
+		const res = await suggest({
+			...valid,
+			name: "n".repeat(200),
+			address: "a".repeat(500),
+			contact: "",
+		});
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it("stores the trimmed texts and only the latitude and the longitude", async () => {
+		const res = await suggest({
+			...valid,
+			name: "  Cozinha Solidária ",
+			coords: { latitude: -26.9, longitude: -49.07, zoom: 12 },
+		});
+
+		expect(res.status).toBe(200);
+		const { data } = hoisted.pendingCreate.mock.calls[0][0];
+		expect(data.name).toBe("Cozinha Solidária");
+		expect(data.coords).toEqual({ latitude: -26.9, longitude: -49.07 });
+	});
+
+	it("answers 409 when a published place stores the same coords as text", async () => {
+		hoisted.locationsFindMany.mockResolvedValue([
+			{ coords: { latitude: "-26.90", longitude: "-49.070" } },
+		]);
+
+		const res = await suggest(valid);
+
+		expect(res.status).toBe(409);
+		expect(res.body).toEqual({
+			message: "Error: This location is already on the map.",
+		});
+		expect(hoisted.locationsFindMany).toHaveBeenCalledWith({
+			where: { name: valid.name, address: valid.address },
+			select: { coords: true },
+		});
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+
+	it("stores the suggestion when the published place has other coords", async () => {
+		hoisted.locationsFindMany.mockResolvedValue([
+			{ coords: { latitude: "-26.9001", longitude: "-49.07" } },
+		]);
+
+		const res = await suggest(valid);
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it("checks the published places inside the transaction of the author", async () => {
+		hoisted.locationsFindMany.mockResolvedValue([
+			{ coords: { latitude: -26.9, longitude: -49.07 } },
+		]);
+
+		const res = await suggestAsAuthor(valid);
+
+		expect(res.status).toBe(409);
+		expect(hoisted.lockSubject).toHaveBeenCalled();
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+
+	it("answers 429 when the author has 50 suggestions that wait for review", async () => {
+		hoisted.txPendingCount.mockResolvedValue(50);
+
+		const res = await suggestAsAuthor(valid);
+
+		expect(res.status).toBe(429);
+		expect(hoisted.txPendingCount).toHaveBeenCalledWith({
+			where: { authorSubject: "github:1" },
+		});
+		expect(hoisted.lockSubject.mock.invocationCallOrder[0]).toBeLessThan(
+			hoisted.txPendingCount.mock.invocationCallOrder[0],
+		);
+		expect(hoisted.pendingCreate).not.toHaveBeenCalled();
+	});
+
+	it("stores the 50th suggestion of the author", async () => {
+		hoisted.txPendingCount.mockResolvedValue(49);
+
+		const res = await suggestAsAuthor(valid);
+
+		expect(res.status).toBe(200);
+		expect(hoisted.pendingCreate).toHaveBeenCalledTimes(1);
+	});
+
+	it("limits 1 address to 20 suggestions an hour, before the token check", async () => {
+		// The limiters skip requests in the test env.
+		vi.stubEnv("NODE_ENV", "development");
+		try {
+			for (let n = 0; n < 20; n++) {
+				expect((await suggest(valid, "198.51.100.77")).status).toBe(
+					200,
+				);
+			}
+			const blocked = await suggest(valid, "198.51.100.77");
+			expect(blocked.status).toBe(429);
+			expect(hoisted.validateGithubToken).toHaveBeenCalledTimes(20);
+
+			expect((await suggest(valid, "198.51.100.78")).status).toBe(200);
+		} finally {
+			vi.unstubAllEnvs();
 		}
 	});
 });

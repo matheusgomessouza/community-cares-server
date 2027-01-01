@@ -1,4 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
+import { toCoordinate } from "api/repositories/locations-repository.js";
 import {
 	LOCKED_TRANSACTION,
 	lockSubject,
@@ -20,11 +21,51 @@ const PUBLIC_COLUMNS = {
 
 export type SuggestionAuthor = { subject: string; tokenHash: string };
 
+// The GET /me export lists every suggestion of the account, so the cap also
+// bounds that answer. An approval or a rejection frees a place.
+export const MAX_PENDING_PER_AUTHOR = 50;
+
 export class SessionEndedError extends Error {
 	constructor() {
 		super("The session ended before the suggestion was saved.");
 		this.name = "SessionEndedError";
 	}
+}
+
+export class PublishedLocationError extends Error {
+	constructor() {
+		super("The location is already published.");
+		this.name = "PublishedLocationError";
+	}
+}
+
+export class SuggestionLimitError extends Error {
+	constructor() {
+		super("The author has too many suggestions waiting for review.");
+		this.name = "SuggestionLimitError";
+	}
+}
+
+// A published place stores its coordinates as text ("-26.90") and the site
+// sends numbers, so the unique key of Locations never finds the two equal.
+// This check compares the numbers.
+async function isPublished(
+	db: Pick<Prisma.TransactionClient, "locations">,
+	name: string,
+	address: string,
+	coords: { latitude: number; longitude: number },
+) {
+	const rows = await db.locations.findMany({
+		where: { name, address },
+		select: { coords: true },
+	});
+	return rows.some((row) => {
+		const stored = row.coords as Record<string, unknown> | null;
+		return (
+			toCoordinate(stored?.latitude) === coords.latitude &&
+			toCoordinate(stored?.longitude) === coords.longitude
+		);
+	});
 }
 
 export class PendingLocationsRepository {
@@ -62,6 +103,9 @@ export class PendingLocationsRepository {
 			authorSubject: author?.subject,
 		};
 		if (!author) {
+			if (await isPublished(prisma, name, address, coords)) {
+				throw new PublishedLocationError();
+			}
 			return await prisma.pendingLocations.create({
 				data,
 				select: PUBLIC_COLUMNS,
@@ -79,6 +123,16 @@ export class PendingLocationsRepository {
 			});
 			if (!session || session.expiresAt.getTime() <= Date.now()) {
 				throw new SessionEndedError();
+			}
+			if (await isPublished(tx, name, address, coords)) {
+				throw new PublishedLocationError();
+			}
+			// The lock of the subject makes the count and the insert atomic.
+			const waiting = await tx.pendingLocations.count({
+				where: { authorSubject: author.subject },
+			});
+			if (waiting >= MAX_PENDING_PER_AUTHOR) {
+				throw new SuggestionLimitError();
 			}
 			return await tx.pendingLocations.create({
 				data,

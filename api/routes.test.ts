@@ -228,6 +228,22 @@ describe("POST /routes", () => {
 			{ coords: { latitude: -26.9, longitude: 181 } },
 		],
 		["has a boolean", { coords: { latitude: true, longitude: "-49" } }],
+		[
+			"has an infinite text",
+			{ coords: { latitude: "Infinity", longitude: "-49" } },
+		],
+		[
+			"has a negative infinite text",
+			{ coords: { latitude: "-26.9", longitude: "-Infinity" } },
+		],
+		[
+			"has a text that overflows to infinity",
+			{ coords: { latitude: "1e309", longitude: "-49" } },
+		],
+		[
+			"has a text that is not a number (NaN)",
+			{ coords: { latitude: "NaN", longitude: "-49" } },
+		],
 	])("answers 404 no_location when the place %s", async (_name, row) => {
 		hoisted.locationsFindUnique.mockResolvedValue(row);
 

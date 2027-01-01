@@ -34,7 +34,7 @@ export function isLatLng(value: unknown): value is LatLng {
 // The places in production store their coordinates as text ("-26.90"), and
 // a row with numbers also counts. Number() refuses a partial number such as
 // "12abc", and the empty text does not become 0.
-function toCoordinate(value: unknown): number {
+export function toCoordinate(value: unknown): number {
 	if (typeof value === "number") return value;
 	if (typeof value === "string" && value.trim() !== "") return Number(value);
 	return Number.NaN;

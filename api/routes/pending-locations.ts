@@ -53,6 +53,7 @@ router.get(
  * /pending-locations:
  *   post:
  *     summary: Create a new pending location
+ *     description: A copy of a suggestion that waits for review gets the same 200 answer as a new suggestion and adds no row.
  *     tags: [PendingLocations]
  *     parameters:
  *       - in: header
@@ -73,9 +74,9 @@ router.get(
  *       401:
  *         description: Unauthorized or token expired
  *       400:
- *         description: The body has a missing field, an unknown type, a text that is too long or coords out of range
+ *         description: The body has a missing field, an unknown type, a text that is too long, coords out of range or the point (0, 0)
  *       409:
- *         description: A published or pending location has the same name, address and coords
+ *         description: A published location has the same name, address and coords
  *       429:
  *         description: The address sent more than 20 suggestions in 1 hour, or the author has 50 suggestions that wait for review
  *       500:

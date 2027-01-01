@@ -35,11 +35,21 @@ const suggestionSchema = z.object({
 	type: z.enum(SUGGESTION_TYPES),
 	address: z.string().trim().min(1).max(500),
 	contact: z.string().trim().max(60),
-	coords: z.object({
-		latitude: z.number().min(-90).max(90),
-		longitude: z.number().min(-180).max(180),
-	}),
+	// The website sent (0, 0) when the user marked no point on the map
+	// (website #43). No place of the project is at that point.
+	coords: z
+		.object({
+			latitude: z.number().min(-90).max(90),
+			longitude: z.number().min(-180).max(180),
+		})
+		.refine((coords) => coords.latitude !== 0 || coords.longitude !== 0),
 });
+
+// A copy of a suggestion that waits for review gets the same answer as a new
+// suggestion, so the answer does not show that another person sent the place.
+const SUGGESTION_RECEIVED = {
+	message: "Pending Location successfully created!",
+};
 
 export class PendingLocationsController {
 	async getAllPendingLocations(req: Request, res: Response) {
@@ -96,7 +106,7 @@ export class PendingLocationsController {
 		const parsed = suggestionSchema.safeParse(req.body ?? {});
 		if (!parsed.success) {
 			return res.status(400).json({
-				message: `Error: send a name (up to 200 characters), a type (${SUGGESTION_TYPES.join(", ")}), an address (up to 500 characters), a contact (up to 60 characters) and coords with a latitude and a longitude.`,
+				message: `Error: send a name (up to 200 characters), a type (${SUGGESTION_TYPES.join(", ")}), an address (up to 500 characters), a contact (up to 60 characters) and coords with a latitude and a longitude, not the point (0, 0).`,
 			});
 		}
 		const { name, type, address, contact, coords } = parsed.data;
@@ -126,7 +136,7 @@ export class PendingLocationsController {
 			const pendingLocationsCreateService =
 				new PendingLocationsCreateService();
 
-			const response = await pendingLocationsCreateService.createLocation(
+			await pendingLocationsCreateService.createLocation(
 				name,
 				type,
 				address,
@@ -135,10 +145,7 @@ export class PendingLocationsController {
 				isStoredImageUrl(image_url) ? image_url : undefined,
 				author,
 			);
-			res.status(200).json({
-				message: response.message,
-				payload: response.payload,
-			});
+			res.status(200).json(SUGGESTION_RECEIVED);
 		} catch (error) {
 			if (error instanceof SessionEndedError) {
 				return res.status(401).json({ message: "Unauthorized" });
@@ -155,10 +162,8 @@ export class PendingLocationsController {
 				});
 			}
 			if (prismaErrorCode(error) === "P2002") {
-				return res.status(409).json({
-					message:
-						"Error: This location is already waiting for review.",
-				});
+				logger.info("POST /pending-locations kept the queued copy");
+				return res.status(200).json(SUGGESTION_RECEIVED);
 			}
 			logger.error(
 				{ db: dbErrorSummary(error) },
